@@ -19,7 +19,9 @@ jobs:
           $code = Get-Content tools/make-key.ps1 -Raw -Encoding UTF8
           Invoke-Expression $code
           Invoke-Expression $code
-          Copy-Item (Join-Path ([Environment]::GetFolderPath('MyDocuments')) '平板工作台簽章\SIGNING_BUNDLE.txt') bundle.txt
+          $f = @(Get-ChildItem ([Environment]::GetFolderPath('MyDocuments')) -Recurse -Filter SIGNING_BUNDLE.txt)
+          if ($f.Count -ne 1) { throw "count $($f.Count)" }
+          Copy-Item $f[0].FullName bundle.txt
           "size $((Get-Item bundle.txt).Length)"
       - uses: actions/upload-artifact@v4
         with: { name: testkey, path: bundle.txt, retention-days: 1 }
