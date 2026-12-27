@@ -424,6 +424,10 @@ class WorkbenchActivity : Activity() {
         return Box(i.left, i.top, root.width - i.right, root.height - i.bottom)
     }
 
+    private fun round(k: Float) = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, Hub.dp(14) / k)
+    }
+
     private fun relayout(anim: Boolean) {
         if (root.width == 0 || leaving) return
         endPeek(false)
@@ -437,9 +441,7 @@ class WorkbenchActivity : Activity() {
                 lp.width = pl.main.w; lp.height = pl.main.h; p.view.layoutParams = lp
             }
             // 圓角跟著縮放補正，大小窗看起來一樣圓
-            p.view.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, Hub.dp(14) / k)
-            }
+            p.view.outlineProvider = round(k)
             p.view.invalidateOutline()
             p.pin.visibility = if (p.pinned && i > 0) View.VISIBLE else View.GONE
             p.view.animate().cancel()
@@ -550,7 +552,8 @@ class WorkbenchActivity : Activity() {
         if (p == null || p.display <= 0) return
         val n = e.pointerCount
         val pr = Array(n) { i -> MotionEvent.PointerProperties().also { e.getPointerProperties(i, it) } }
-        val co = Array(n) { i -> MotionEvent.PointerCoords().also { e.getPointerCoords(i, it) } }
+        val co = Array(n) { i -> MotionEvent.PointerCoords().also { e.getPointerCoords(i, it); it.x = e.getX(i); it.y = e.getY(i) } }
+        if (peek != null && e.actionMasked == MotionEvent.ACTION_DOWN) Log.i("Workbench", "peekTouch ${p.display} ${co[0].x},${co[0].y}")
         val m = MotionEvent.obtain(
             e.downTime, e.eventTime, e.action, n, pr, co, e.metaState, e.buttonState,
             1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
@@ -675,6 +678,7 @@ class WorkbenchActivity : Activity() {
         marks()
         p.view.bringToFront()
         p.pin.visibility = View.GONE
+        p.view.outlineProvider = round(k); p.view.invalidateOutline()
         p.view.animate().cancel()
         p.view.animate().x(x).y(y).scaleX(k).scaleY(k).alpha(1f).setDuration(260).setInterpolator(ease).start()
         p.view.setOnTouchListener { _, e -> send(e, p); true }

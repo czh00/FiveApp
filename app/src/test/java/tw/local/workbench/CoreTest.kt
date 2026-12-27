@@ -102,4 +102,12 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
         assertEquals(mapOf("a.b" to true, "c.d" to false), MediaParser.marks("a.b=1,c.d=0"))
         assertEquals(emptyMap<String, Boolean>(), MediaParser.marks(""))
     }
+
+    @Test fun deepKeepsOthers() {
+        val me = "tw.local.workbench/tw.local.workbench.CornerService"
+        assertEquals(me, Deep.add("null", me))
+        assertEquals("a.b/.C:$me", Deep.add("a.b/.C", me))
+        assertEquals("a.b/.C:$me", Deep.add("a.b/.C:$me", me))
+        assertEquals("tw.local.workbench/.CornerService", Deep.add("tw.local.workbench/.CornerService", me))
+    }
 }

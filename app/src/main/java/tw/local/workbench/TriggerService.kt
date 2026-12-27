@@ -82,32 +82,13 @@ class TriggerService : Service() {
         Hub.listeners -= listener; Hub.ui.removeCallbacks(remind); nm.cancel(2); Hub.onOpen = null; want(false); super.onDestroy()
     }
 
-    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (by == 2) { hide(); show() } }
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (corner != null) { hide(); show() } }
 
-    /** 0 沒有、1 由 Shizuku 畫、2 由 App 自己畫 */
-    private var by = 0
-    private var by0: IRemote? = null
-
-    /** 優先請 Shizuku 畫，這樣「設定」「檔案」裡也看得到；不行才自己畫。 */
+    /** 有開「設定裡也能滑」就由無障礙服務放，不然就用一般懸浮窗。 */
     private fun want(on: Boolean) {
-        val r = Hub.remote
-        if (!on) {
-            hide()
-            if (by == 1 && r != null) Hub.io.execute { runCatching { r.corner(false, 1f) } }
-            by = 0; by0 = null; return
-        }
-        if (r == null) { by = 2; by0 = null; show(); return }
-        if (by0 === r && by != 0) return
-        by0 = r; by = 1
-        val d = resources.displayMetrics.density
-        Hub.io.execute {
-            val ok = runCatching { r.corner(true, d) }.getOrDefault(false)
-            Hub.ui.post {
-                Log.i("Workbench", "corner remote=$ok")
-                if (by0 !== r || by != 1) return@post
-                if (ok) hide() else { by = 2; show() }
-            }
-        }
+        val a = CornerService.now
+        if (!on) { hide(); a?.corner(false); return }
+        if (a != null && a.corner(true)) hide() else show()
     }
 
     private fun hide() { corner?.let { runCatching { wm.removeView(it) } }; corner = null }
@@ -115,6 +96,7 @@ class TriggerService : Service() {
     private fun update() {
         if (!Hub.enabled) { stopSelf(); return }
         watch()
+        Hub.keepDeep()
         want(!Hub.showing)
     }
 

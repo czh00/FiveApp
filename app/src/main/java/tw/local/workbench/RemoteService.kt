@@ -138,34 +138,20 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
         TaskParser.parse(exec("am stack list")).firstOrNull { it.display == displayId }?.let { focus(it.id) }
     }
 
-    // ── 0.4.0：右下角手勢、小窗播放鍵、跨視窗貼上 ─────────────────
+    // ── 小窗播放鍵、跨視窗貼上 ─────────────────
 
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile private var cb: ICallback? = null
-    private var corner: Corner? = null
 
-    private fun <T> onUi(or: T, f: () -> T): T {
-        val t = java.util.concurrent.FutureTask { f() }
-        ui.post(t)
-        return runCatching { t.get(3, TimeUnit.SECONDS) }
-            .getOrElse { Log.w("Workbench", "ui: ${it.cause ?: it}"); or }
+    /** 剪貼簿、媒體這些系統服務，在這種沒有完整啟動的程序裡要先自己初始化一次。 */
+    private val modules by lazy {
+        runCatching { Class.forName("android.app.ActivityThread").getDeclaredMethod("initializeMainlineModules").apply { isAccessible = true }.invoke(null) }
+            .onFailure { Log.w("Workbench", "modules: ${it.cause ?: it}") }.isSuccess
     }
 
     override fun callback(c: ICallback?) {
         cb = c
         ui.post { runCatching { clip.hashCode() }.onFailure { Log.w("Workbench", "clip: ${it.cause ?: it}") } }
-    }
-
-    /** 有 shell 身分的懸浮窗不會被「設定」「檔案」藏起來。 */
-    override fun corner(on: Boolean, density: Float): Boolean = onUi(false) {
-        val wm = shellCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        corner?.let { runCatching { wm.removeViewImmediate(it) } }; corner = null
-        if (on) {
-            val v = Corner(shellCtx, density) { runCatching { cb?.open() } }
-            wm.addView(v, Corner.params(density).apply { packageName = "com.android.shell" })
-            corner = v
-        }
-        true
     }
 
     /** 只看「有沒有複製新的東西」和它的種類，不讀內容。 */
@@ -182,6 +168,7 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     }
 
     private val sessions by lazy {
+        modules
         android.media.session.MediaSessionManager::class.java.getDeclaredConstructor(Context::class.java)
             .apply { isAccessible = true }.newInstance(shellCtx)
     }

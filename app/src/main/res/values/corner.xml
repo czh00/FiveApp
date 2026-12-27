@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="corner_desc">讓右下角手勢在「設定」「檔案」這類會藏起懸浮窗的 App 裡也能用。只放一個小圓弧，不讀取畫面內容，也不記錄操作。</string>
+</resources>

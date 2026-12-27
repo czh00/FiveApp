@@ -90,6 +90,15 @@ object TaskParser {
     }
 }
 
+/** 無障礙服務清單（用 : 隔開）加上自己，其他的原樣保留。 */
+object Deep {
+    fun add(old: String, me: String): String {
+        val l = old.split(":").filter { it.isNotBlank() && it != "null" }
+        val short = me.substringBefore("/") + "/" + me.substringAfter("/").removePrefix(me.substringBefore("/"))
+        return (if (me in l || short in l) l else l + me).joinToString(":")
+    }
+}
+
 /** 選 App 時的搜尋：名稱開頭符合的排最前面，再來是名稱裡有的，最後才比對套件名稱。 */
 object AppSearch {
     private fun norm(s: String) = s.lowercase().filterNot { it.isWhitespace() }

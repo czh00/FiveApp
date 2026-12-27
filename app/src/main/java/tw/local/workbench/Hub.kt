@@ -62,6 +62,34 @@ object Hub {
         ui.post { changed() }
     }
 
+    /** 「設定」「檔案」裡也能滑：用無障礙服務放右下角手勢 */
+    var deep: Boolean
+        get() = prefs.getBoolean("deep", false)
+        private set(v) = prefs.edit().putBoolean("deep", v).apply()
+
+    fun setDeep(on: Boolean) {
+        deep = on
+        if (!on) { CornerService.now?.disableSelf(); changed(); return }
+        deepFor = null; keepDeep()
+    }
+
+    private var deepFor: IRemote? = null
+
+    /** 系統有時會把無障礙服務關掉，Shizuku 每次連上時補開一次。只加自己，不動別人的。 */
+    fun keepDeep() {
+        val r = remote ?: return
+        if (!deep || CornerService.now != null || deepFor === r) return
+        deepFor = r
+        io.execute {
+            val key = "enabled_accessibility_services"; val me = "tw.local.workbench/tw.local.workbench.CornerService"
+            val old = runCatching { r.exec("settings get secure $key").trim() }.getOrNull() ?: return@execute
+            if (old.startsWith("Error")) return@execute
+            val list = Deep.add(old, me)
+            runCatching { r.exec("settings put secure $key '$list'; settings put secure accessibility_enabled 1") }
+            Log.i("Workbench", "deep on")
+        }
+    }
+
     fun init(c: Context) {
         app = c
         Shizuku.addBinderReceivedListenerSticky { ui.post { bind(); changed() } }
@@ -92,7 +120,6 @@ object Hub {
     var onOpen: (() -> Unit)? = null
     var onCopied: ((String) -> Unit)? = null
     private val cb = object : ICallback.Stub() {
-        override fun open() { ui.post { onOpen?.invoke() } }
         override fun copied(mime: String) { ui.post { onCopied?.invoke(mime) } }
     }
 

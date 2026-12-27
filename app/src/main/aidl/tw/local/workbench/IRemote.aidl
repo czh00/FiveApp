@@ -20,8 +20,6 @@ interface IRemote {
     /** 0 成功、1 要重開機才生效、-1 失敗 */
     int setMultiAudio(boolean on) = 12;
     void callback(ICallback cb) = 13;
-    /** 右下角的小圓弧；回傳有沒有成功 */
-    boolean corner(boolean on, float density) = 14;
     /** 每個 App 的播放狀態，例如 a.b=1,c.d=0（1 正在播） */
     String media() = 15;
     void toggleMedia(String pkg) = 16;

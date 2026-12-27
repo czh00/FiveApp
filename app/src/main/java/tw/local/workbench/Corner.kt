@@ -12,10 +12,7 @@ import android.view.View
 import android.view.WindowManager
 import kotlin.math.hypot
 
-/**
- * 右下角的小圓弧。平常由 Shizuku 那邊畫，這樣「設定」「檔案」這類會藏起懸浮窗的 App 也能用；
- * Shizuku 沒連上時由 App 自己畫。所以這裡不能用 Hub，只能用傳進來的密度。
- */
+/** 右下角的小圓弧：往內滑就打開工作台。 */
 class Corner(c: Context, private val d: Float, private val fire: () -> Unit) : View(c) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private var x0 = 0f; private var y0 = 0f; private var fired = false

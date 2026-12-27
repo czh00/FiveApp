@@ -107,6 +107,11 @@ class MainActivity : Activity() {
         card("啟用工作台", if (ready) "打開後就能離開這個畫面，在任何 App 裡使用" else if (Hub.enabled && Settings.canDrawOverlays(this)) "已開啟，等 Shizuku 啟動後就能用"
             else "先完成上面兩項", sw, null)
 
+        if (ready && Hub.remote != null) card("「設定」「檔案」裡也能滑",
+            "這兩個 App 會藏起一般的懸浮窗。打開後改用無障礙服務放右下角的小圓弧，不會讀取畫面", Switch(this).apply {
+                isChecked = Hub.deep; contentDescription = "設定裡也能滑"
+                setOnCheckedChangeListener { _, on -> Hub.setDeep(on) }
+            }, null)
         if (ready && Hub.remote != null) card("可以同時播放",
             "兩個 App 的影片不會互相暫停。整台平板都有效，移除本 App 前請先關掉", Switch(this).apply {
                 isChecked = Hub.together; contentDescription = "可以同時播放"
