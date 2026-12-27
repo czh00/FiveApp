@@ -102,7 +102,8 @@ class MainActivity : Activity() {
                 if (on) startForegroundService(Intent(context, TriggerService::class.java))
             }
         }
-        card("啟用工作台", if (ready) "打開後就能離開這個畫面，在任何 App 裡使用" else "先完成上面兩項", sw, null)
+        card("啟用工作台", if (ready) "打開後就能離開這個畫面，在任何 App 裡使用" else if (Hub.enabled && Settings.canDrawOverlays(this)) "已開啟，等 Shizuku 啟動後就能用"
+            else "先完成上面兩項", sw, null)
 
         if (ready && Hub.remote != null) card("可以同時播放",
             "兩個 App 的影片不會互相暫停。整台平板都有效，移除本 App 前請先關掉", Switch(this).apply {

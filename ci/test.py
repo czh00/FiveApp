@@ -84,8 +84,17 @@ def swin(t):
 svc('啟用後'); time.sleep(1); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); shot('01_main')
 for p in (K,D,C): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(9)
 swin('打開後'); shot('02_open')
-item(1); tap('＋ 把目前這組存起來'); time.sleep(3); field('work1'); sh('input keyboard -d 0 keyevent 66'); time.sleep(3)
-item(1); tap('放到桌面'); time.sleep(4); tap('Add to home screen'); time.sleep(4); sh('input keyboard -d 0 keyevent 3'); time.sleep(5); shot('09_home')
+item(1); shot('03_groups_empty'); tap('＋ 把目前這組存起來'); time.sleep(3); field('work1'); shot('04_name'); sh('input keyboard -d 0 keyevent 66'); time.sleep(3); shot('05_saved'); order('存 work1')
+# 換掉幾個 App，存成第二組
+for k in (K,): 
+    b=lay().get(k)
+    if b and b[0]<100: x,y=mid(b); sh(f'input -d 0 swipe {x} {y} {x-300} {y} 150'); time.sleep(3)
+ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(3); sh('input keyboard -d 0 text messages'); time.sleep(2); sh('input keyboard -d 0 keyevent 66'); time.sleep(7); order('換過 App')
+item(1); tap('＋ 把目前這組存起來'); time.sleep(3); field('play2'); tap('儲存'); time.sleep(3)
+item(1); shot('06_groups'); tap('打開 work1'); time.sleep(9); order('切到 work1'); shot('07_work1'); tasks('切到 work1')
+item(1); tap('打開 play2'); time.sleep(9); order('切到 play2')
+item(1); tap('刪除'); time.sleep(1); tap('確定？'); time.sleep(3); shot('12_deleted'); sh('input -d 0 tap 60 60'); time.sleep(2)
+item(1); tap('放到桌面'); time.sleep(4); shot('08_pin'); tap('Add to home screen'); time.sleep(4); order('放完桌面'); shot('09_afterpin'); sh('input keyboard -d 0 keyevent 3'); time.sleep(5)
 def boot(tag,start):
     print('===== 重開機',tag,re.findall(r'stopped=\w+',sh('dumpsys package tw.local.workbench'))[:2]); subprocess.run(['adb','reboot']); time.sleep(20); subprocess.run(['adb','wait-for-device'])
     for _ in range(60):

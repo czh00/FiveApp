@@ -362,6 +362,7 @@ class WorkbenchActivity : Activity() {
 
     /** 換成指定的工作組：已經開著的留著用，其他的收起來。 */
     private fun load(g: Group) {
+        closePicker()
         val want = g.apps.map { it.removePrefix("!") to it.startsWith("!") }
             .filter { packageManager.getLaunchIntentForPackage(it.first) != null }
             .distinctBy { it.first }.take(Plan.MAX_SMALL + 1)
@@ -667,7 +668,10 @@ class WorkbenchActivity : Activity() {
             fun act(s: String, c: Int, f: (TextView) -> Unit) = row.addView(label(s, 14f, c).apply {
                 gravity = Gravity.CENTER; setPadding(Hub.dp(12), 0, Hub.dp(12), 0); setOnClickListener { f(this) }
             }, LinearLayout.LayoutParams(-2, Hub.dp(48)))
-            act("放到桌面", 0xFF86EFAC.toInt()) { if (!Groups.pin(g)) Hub.toast("桌面不支援，請改成長按「平板工作台」的圖示來選") }
+            act("放到桌面", 0xFF86EFAC.toInt()) {
+                closePicker()
+                if (!Groups.pin(g)) Hub.toast("桌面不支援，請改成長按「平板工作台」的圖示來選")
+            }
             act("刪除", 0xFFFCA5A5.toInt()) { v ->
                 if (v.text == "刪除") v.text = "確定？" else { Groups.delete(g.name); closePicker(); root.postDelayed({ showGroups() }, 160) }
             }
