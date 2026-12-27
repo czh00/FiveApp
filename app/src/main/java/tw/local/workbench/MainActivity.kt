@@ -129,7 +129,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(10) })
         fun act(t: String, main: Boolean = true, f: () -> Unit) = c.addView(button(t, main, f),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(if (main) 18 else 8) })
-        /** 平板不讓查這一項時，請使用者自己確認 */
+        /** 有些平板查不準，讓使用者自己確認，不要卡在這裡 */
         fun manual() = act("我做好了，下一步", false) { passed += step; render() }
 
         when (step) {
@@ -148,13 +148,13 @@ class MainActivity : Activity() {
                 title("打開「開發人員選項」")
                 list("按下面的按鈕，找到「版本號碼」或「軟體版本」（有些平板要再點進「版本資訊」）", "連續點 7 下，看到「您現在是開發人員」就好了", "回到這裡，會自動檢查")
                 act("打開「關於平板」") { go(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
-                if (s.developer == null) manual()
+                manual()
             }
             Step.WIRELESS -> {
                 title("打開「無線偵錯」")
                 list("先確定平板連著 Wi-Fi", "按下面的按鈕，往下找「無線偵錯」，把它打開", "跳出「允許在這個網路上使用無線偵錯嗎？」就勾選「一律允許」，再按「允許」")
                 act("打開「開發人員選項」") { go(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-                if (s.wireless == null) manual()
+                manual()
             }
             Step.START -> {
                 title("啟動 Shizuku")

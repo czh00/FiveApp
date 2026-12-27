@@ -50,7 +50,7 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
         assertEquals(Step.DONE, Setup.now(s.copy(developer = false, wireless = false)))
         // 換過舊版還沒重開機
         assertEquals(Step.REBOOT, Setup.now(s.copy(granted = false, needReboot = true)))
-        // 查不到狀況時，要使用者按過「我做好了」才往下
+        // 查不到狀況時，按過「我做好了」就往下
         val u = SetupState(true, true, false, false, false, null, null, false, false)
         assertEquals(Step.DEVELOPER, Setup.now(u))
         assertEquals(Step.WIRELESS, Setup.now(u, setOf(Step.DEVELOPER)))

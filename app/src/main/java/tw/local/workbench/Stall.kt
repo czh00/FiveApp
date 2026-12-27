@@ -32,6 +32,7 @@ object Stall {
                 val t0 = android.os.SystemClock.uptimeMillis()
                 Hub.ui.post { answered.countDown() }
                 if (!answered.await(LIMIT, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    Log.w("Workbench", "stall begin")
                     val seen = LinkedHashMap<String, Int>()
                     do {
                         val s = main.stackTrace.take(28).joinToString("\n") { "  ${it.className}.${it.methodName}:${it.lineNumber}" }

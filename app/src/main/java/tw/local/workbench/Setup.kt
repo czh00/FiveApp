@@ -22,13 +22,13 @@ object Setup {
 
     /**
      * 現在該做哪一步。Shizuku 已經在跑的話，怎麼啟動的都不重要，不必再檢查開發人員選項。
-     * passed 是使用者按「我做好了」跳過的步驟，只有查不到狀況時才會出現那顆按鈕。
+     * passed 是使用者按「我做好了」跳過的步驟，免得有些平板查不準時卡在那裡。
      */
     fun now(s: SetupState, passed: Set<Step> = emptySet()): Step = when {
         s.needReboot && !s.granted -> Step.REBOOT
         !s.installed -> Step.INSTALL
-        !s.running && s.developer != true && !(s.developer == null && Step.DEVELOPER in passed) -> Step.DEVELOPER
-        !s.running && s.wireless != true && !(s.wireless == null && Step.WIRELESS in passed) -> Step.WIRELESS
+        !s.running && s.developer != true && Step.DEVELOPER !in passed -> Step.DEVELOPER
+        !s.running && s.wireless != true && Step.WIRELESS !in passed -> Step.WIRELESS
         !s.running -> Step.START
         !s.granted -> Step.GRANT
         !s.overlay -> Step.OVERLAY
