@@ -72,6 +72,6 @@ if m:
     sh(f'input -d 0 motionevent DOWN {x} {y}')
     for i in range(1,9): sh(f'input -d 0 motionevent MOVE {x+(tx-x)*i//8} {y+(ty-y)*i//8}')
     time.sleep(1); shot('7_drag'); sh(f'input -d 0 motionevent UP {tx} {ty}'); time.sleep(5); shot('7_pasted'); print(wb('paste'))
-print('=== 錯誤'); print('\n'.join(wb(r'(clip|modules|media|toggle|ui|inject|boot|corner):')[-20:]))
+print([l[:200] for l in wb('layout ') if 'bar=' not in l][:5]); print('=== 錯誤'); print('\n'.join(wb(r'(clip|modules|media|toggle|ui|inject|boot|corner):')[-20:]))
 
 print('===== 關掉設定裡也能滑'); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(4); tap('設定裡也能滑'); time.sleep(3); print(sh('settings get secure enabled_accessibility_services').strip(),owner())

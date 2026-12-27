@@ -31,7 +31,10 @@ class CornerService : AccessibilityService() {
         val d = resources.displayMetrics.density
         val c = Corner(this, d) { Hub.onOpen?.invoke() }
         val ok = runCatching {
-            wm.addView(c, Corner.params(d).apply { type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY })
+            wm.addView(c, Corner.params(d).apply {
+                type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                fitInsetsTypes = android.view.WindowInsets.Type.systemBars() // 跟一般懸浮窗一樣，不要壓到底部手勢列
+            })
         }.onFailure { Log.w("Workbench", "corner: $it") }.isSuccess
         if (ok) v = c
         return ok

@@ -34,11 +34,11 @@ def ime(tag):
 
 def lay():
     o=subprocess.run(['adb','logcat','-d','-s','Workbench:I'],capture_output=True,text=True).stdout
-    L=[l for l in o.splitlines() if 'layout ' in l]
+    L=[l for l in o.splitlines() if re.search(r': layout \S+=.*bar=',l)]
     if not L: return {}
     d={}
     for kv in L[-1].split('layout ')[1].strip().split(';'):
-        k,v=kv.split('=')
+        k,v=kv.rsplit('=',1)
         if v!='none': d[k]=list(map(int,v.split(',')))
     return d
 S='com.google.android.apps.messaging'
