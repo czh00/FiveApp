@@ -19,7 +19,7 @@ def measure(t,sec=30):
     for k in a:
         if k in b: print('   ',k, '每秒 %.1f 個'%((b[k][0]-a[k][0])/d) if k=='新程序' else 'CPU %.1f%%，子程序 %.1f%%'%((b[k][0]-a[k][0])/d,(b[k][1]-a[k][1])/d),flush=True)
 sh('settings put secure show_ime_with_hard_keyboard 0'); sh('settings put system screen_off_timeout 1800000')
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3)
+sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(2); tap('完成'); time.sleep(3)
 for p in (M,V,K,C): L(p); time.sleep(9)
 for i in range(12):
     x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(12 if i else 25)

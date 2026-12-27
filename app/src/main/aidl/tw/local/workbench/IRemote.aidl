@@ -25,5 +25,7 @@ interface IRemote {
     void toggleMedia(String pkg) = 16;
     /** 貼到指定的螢幕；x 小於 0 表示貼在目前的游標 */
     oneway void paste(int displayId, float x, float y) = 17;
+    /** 目前所有工作，一行一個：編號,套件,螢幕,看不看得到,種類 */
+    String tasks() = 18;
     void destroy() = 16777114;
 }

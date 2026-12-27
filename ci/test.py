@@ -59,7 +59,7 @@ def kb():
 
 sh('settings put secure show_ime_with_hard_keyboard 1'); sh('settings put system screen_off_timeout 1800000')
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5)
-tap('啟用工作台'); time.sleep(2)
+tap('啟用工作台'); time.sleep(2); tap('完成'); time.sleep(2)
 for p in (K,D): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(8)
 V='tw.local.player'
 def pl(t):

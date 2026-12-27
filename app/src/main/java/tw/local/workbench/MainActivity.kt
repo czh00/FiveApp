@@ -16,10 +16,13 @@ import android.view.WindowInsets
 import android.widget.*
 import rikka.shizuku.Shizuku
 
-/** 只做一件事：把手勢打開。平常不用進來。 */
+/** 第一次用時一步一步帶著設定；設定好以後是一般的設定頁，平常不用進來。 */
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private var asked = false
+    /** 正在看設定精靈 */
+    private var guide = false
+    private val passed = mutableSetOf<Step>()
     private val listener: () -> Unit = { render() }
 
     override fun onCreate(b: Bundle?) {
@@ -35,6 +38,7 @@ class MainActivity : Activity() {
             v.setPadding(side, s.top + Hub.dp(24), side, s.bottom + Hub.dp(24)); i
         }
         setContentView(sc)
+        guide = b?.getBoolean("guide") ?: !Hub.setupDone
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -47,6 +51,8 @@ class MainActivity : Activity() {
         if (Hub.enabled && Settings.canDrawOverlays(this)) startForegroundService(Intent(this, TriggerService::class.java))
         render()
     }
+
+    override fun onSaveInstanceState(b: Bundle) { super.onSaveInstanceState(b); b.putBoolean("guide", guide) }
 
     override fun onPause() { Hub.listeners -= listener; super.onPause() }
 
@@ -72,11 +78,136 @@ class MainActivity : Activity() {
     private fun mark(ok: Boolean) = text(if (ok) "✓" else "去開啟", 16f, if (ok) 0xFF86EFAC.toInt() else 0xFFFBBF24.toInt())
         .apply { typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0) }
 
+    // ── 設定精靈 ─────────────────────────────
+
+    private fun button(s: String, main: Boolean, f: () -> Unit) = text(s, 17f, if (main) 0xFF2A2200.toInt() else 0xFFFBBF24.toInt()).apply {
+        typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setPadding(Hub.dp(18), 0, Hub.dp(18), 0)
+        minimumHeight = Hub.dp(52)
+        if (main) background = GradientDrawable().apply { setColor(0xFFFBBF24.toInt()); cornerRadius = Hub.dp(26).toFloat() }
+        setOnClickListener { f() }
+    }
+
+    private fun go(i: Intent, fail: String = "打不開，請自己到系統設定裡找") {
+        runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Hub.toast(fail) }
+    }
+
+    /** 每一步：標題、要做的事、按鈕 */
+    private fun wizard() {
+        val s = Hub.setup()
+        val step = Setup.now(s, passed)
+        android.util.Log.i("Workbench", "setup $step $s")
+        val total = Setup.shown.size
+        root.addView(text("平板工作台", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
+        root.addView(text(if (step == Step.DONE) "設定完成" else "第一次設定・第 ${Setup.number(step)} 步，共 $total 步", 15f, 0xFFB6C2CA.toInt()))
+        val dots = LinearLayout(this).apply { setPadding(0, Hub.dp(12), 0, Hub.dp(4)) }
+        val done = if (step == Step.DONE) total else Setup.number(step) - 1
+        repeat(total) { i ->
+            dots.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = Hub.dp(3).toFloat()
+                    setColor(if (i < done) 0xFF86EFAC.toInt() else if (i == done) 0xFFFBBF24.toInt() else 0x33FFFFFF)
+                }
+            }, LinearLayout.LayoutParams(0, Hub.dp(6), 1f).apply { marginEnd = Hub.dp(6) })
+        }
+        root.addView(dots)
+
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(0xFF1F2A32.toInt()); cornerRadius = Hub.dp(20).toFloat() }
+            val p = Hub.dp(24); setPadding(p, p, p, p)
+        }
+        fun title(t: String) = c.addView(text(t, 22f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, Hub.dp(6)) })
+        fun say(t: String) = c.addView(text(t, 16f, 0xFFD5DDE2.toInt()).apply { setPadding(0, Hub.dp(4), 0, Hub.dp(4)) })
+        fun list(vararg a: String) = a.forEachIndexed { i, t ->
+            val r = LinearLayout(this).apply { setPadding(0, Hub.dp(6), 0, Hub.dp(6)) }
+            r.addView(text("${i + 1}", 16f, 0xFFFBBF24.toInt()).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(Hub.dp(26), -2))
+            r.addView(text(t, 16f), LinearLayout.LayoutParams(0, -2, 1f)); c.addView(r)
+        }
+        fun warn(t: String) = c.addView(text(t, 15f, 0xFFFDE68A.toInt()).apply {
+            background = GradientDrawable().apply { setColor(0x26FBBF24); cornerRadius = Hub.dp(12).toFloat() }
+            val p = Hub.dp(12); setPadding(p, p, p, p)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(10) })
+        fun act(t: String, main: Boolean = true, f: () -> Unit) = c.addView(button(t, main, f),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(if (main) 18 else 8) })
+        /** 平板不讓查這一項時，請使用者自己確認 */
+        fun manual() = act("我做好了，下一步", false) { passed += step; render() }
+
+        when (step) {
+            Step.INSTALL -> {
+                title("安裝 Shizuku Next")
+                say("平板工作台要靠它才能把別的 App 放進視窗。免費、免 Root。")
+                list("按下面的按鈕，打開下載頁", "選檔名結尾是 .apk、名字裡沒有 debug 的那個", "下載完點它安裝，再回到這裡")
+                act("去下載 Shizuku Next") { go(Intent(Intent.ACTION_VIEW, Uri.parse(Hub.SHIZUKU_NEXT)), "打不開瀏覽器") }
+            }
+            Step.REBOOT -> {
+                title("先把平板重新開機")
+                say("你剛從舊版 Shizuku 換成 Shizuku Next。舊版的背景服務還在跑，不重開機的話，授權會一直失敗。")
+                list("按住電源鍵，選「重新啟動」", "開機後再打開平板工作台，會從這裡接著做")
+            }
+            Step.DEVELOPER -> {
+                title("打開「開發人員選項」")
+                list("按下面的按鈕，找到「版本號碼」或「軟體版本」（有些平板要再點進「版本資訊」）", "連續點 7 下，看到「您現在是開發人員」就好了", "回到這裡，會自動檢查")
+                act("打開「關於平板」") { go(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
+                if (s.developer == null) manual()
+            }
+            Step.WIRELESS -> {
+                title("打開「無線偵錯」")
+                list("先確定平板連著 Wi-Fi", "按下面的按鈕，往下找「無線偵錯」，把它打開", "跳出「允許在這個網路上使用無線偵錯嗎？」就勾選「一律允許」，再按「允許」")
+                act("打開「開發人員選項」") { go(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                if (s.wireless == null) manual()
+            }
+            Step.START -> {
+                title("啟動 Shizuku")
+                say("第一次要先配對，之後就不用了。")
+                list("打開 Shizuku Next，在「透過無線偵錯啟動」按「配對」。問要不要允許通知時，按「允許」",
+                    "到「開發人員選項」→「無線偵錯」→「使用配對碼配對裝置」，讓 6 位數字留在畫面上",
+                    "從螢幕上方拉下通知，在 Shizuku 的通知按「輸入配對碼」，填那 6 位數字",
+                    "回到 Shizuku Next，按「啟動」")
+                warn("配對碼是填在「通知」裡，不會跳出輸入框。這一步最多人卡住。")
+                act("打開 Shizuku Next") { go(Hub.shizukuIntent()) }
+                act("打開「開發人員選項」", false) { go(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+            }
+            Step.GRANT -> {
+                title("授權給平板工作台")
+                say("按下面的按鈕，跳出視窗後選「一律允許」。")
+                if (asked) warn("還沒授權成功。如果視窗一閃就不見，把平板重新開機，啟動 Shizuku 後再試一次。")
+                act("授權") { asked = true; runCatching { Shizuku.requestPermission(1) }.onFailure { Hub.toast("Shizuku 沒有回應，請重新啟動它") } }
+            }
+            Step.OVERLAY -> {
+                title("允許顯示在其他 App 上面")
+                say("用來偵測右下角的手勢。")
+                list("按下面的按鈕", "把「平板工作台」的開關打開，再按返回")
+                act("去開啟") { go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            }
+            Step.ENABLE -> {
+                title("最後一步：打開手勢")
+                say("打開後，螢幕右下角會出現一個小圓弧。")
+                act("啟用工作台") { Hub.enabled = true; startForegroundService(Intent(this, TriggerService::class.java)) }
+            }
+            Step.DONE -> {
+                title("都好了，試試看")
+                list("打開任何一個 App", "從右下角的小圓弧往內滑，它就會變成主視窗", "點旁邊的小窗換位，點「＋」加 App")
+                warn("想要重開機後也能自動恢復：到 Shizuku Next 的設定，打開「開機時啟動」。聯想平板還要在系統設定裡，允許 Shizuku Next 和平板工作台「自啟動」。")
+                act("完成") { Hub.setupDone = true; guide = false; render() }
+                act("打開 Shizuku Next", false) { go(Hub.shizukuIntent()) }
+            }
+        }
+        root.addView(c, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(12) })
+        val foot = LinearLayout(this)
+        foot.addView(button("看圖文教學", false) { open("https://steve19860004.github.io/timeline-macrodroid-guide/workbench.html") })
+        if (step != Step.DONE) foot.addView(button("我會自己設定", false) { Hub.setupDone = true; guide = false; render() })
+        root.addView(foot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(12) })
+    }
+
     private fun render() {
         root.removeAllViews()
+        if (guide) { wizard(); return }
         root.addView(text("平板工作台", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
         val overlay = Settings.canDrawOverlays(this)
         val ready = overlay && Hub.granted()
+
+        if (!ready) card("一步一步帶你設定", "會自動檢查哪裡還沒弄好，照著做就可以", text("開始", 16f, 0xFFFBBF24.toInt()).apply {
+            typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0) }) { passed.clear(); guide = true; render() }
 
         card("Shizuku Next", when {
             Hub.granted() -> "已連線（${Hub.shizukuVersion() ?: "版本不明"}）"
@@ -117,9 +248,9 @@ class MainActivity : Activity() {
                 isChecked = Hub.together; contentDescription = "可以同時播放"
                 setOnCheckedChangeListener { _, on -> Hub.setTogether(on) }
             }, null)
-        if (ready) card("影片自己停掉？", "點這裡複製紀錄，貼給開發者就能查原因", null) {
-            val rep = runCatching { Hub.remote?.report() }.getOrNull().orEmpty()
-            if (rep.isBlank()) Hub.toast("目前沒有紀錄。等影片停掉後再來按") else {
+        if (ready) card("影片自己停掉，或跳出「沒有回應」？", "點這裡複製紀錄，貼給開發者就能查原因", null) {
+            val rep = listOf(Stall.report(), runCatching { Hub.remote?.report() }.getOrNull().orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n")
+            if (rep.isBlank()) Hub.toast("目前沒有紀錄。等問題出現後再來按") else {
                 val v = packageManager.getPackageInfo(packageName, 0).versionName
                 getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
                     android.content.ClipData.newPlainText("log", "平板工作台 $v｜${Build.MODEL}｜Android ${Build.VERSION.RELEASE}｜${Build.DISPLAY}\n$rep"))
@@ -132,7 +263,8 @@ class MainActivity : Activity() {
             "打開" to "在任何 App 裡，從右下角的小圓弧往內滑",
             "換位" to "點左邊的小窗",
             "加 App" to "點 ＋",
-            "調整大小" to "拖主視窗和小窗中間那條線，點兩下恢復",
+            "調整大小" to "拖主視窗和小窗中間那條線，點兩下恢復。小窗太大放不下時，順著那一排滑就能看到其他的",
+            "省電" to "工作台開著時，螢幕會先降到 60Hz。想要更順就點主視窗上面的 •••，把「省電」關掉",
             "小窗播放、暫停" to "點小窗右下角的按鈕",
             "不換位操作小窗" to "長按小窗，選「放大操作」",
             "跨視窗貼上" to "複製後，把跳出來的黃色標籤拖到要貼的地方",

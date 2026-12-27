@@ -18,7 +18,7 @@ def swin(t):
     time.sleep(3); x,y=corner(); print('角落',x,y); swipe(x,y,x-300,y-200); time.sleep(12); order(t)
 def play(): return [n for n in re.findall(r'content-desc="((?:暫停|播放) [^"]+)"',dump())]
 sh('settings put secure show_ime_with_hard_keyboard 0'); sh('settings put system screen_off_timeout 1800000')
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3)
+sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(2); tap('完成'); time.sleep(3)
 shot('a_settings'); sh('input swipe 1280 1400 1280 200 300'); time.sleep(2); shot('a_settings2')
 sh('settings put secure enabled_accessibility_services com.example.other/.Svc'); time.sleep(1)
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); sh('input swipe 1280 400 1280 1400 300'); time.sleep(1)

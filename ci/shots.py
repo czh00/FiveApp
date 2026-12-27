@@ -41,7 +41,7 @@ sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%K); time.sleep(8); show(
 sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%M); time.sleep(15); show('raw_maps0')
 sh("am start -a android.intent.action.VIEW -d 'geo:25.0478,121.5170?z=15' -p "+M); time.sleep(14); has(*skip); sh('input swipe 600 1145 600 1580 300'); time.sleep(4); shot('raw_maps')
 sh(f"am start -a android.intent.action.VIEW -d '{SITE}aircon.html' -p "+W); time.sleep(16); show('raw_chrome')
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3); tap('設定裡也能滑'); time.sleep(3); shot('a_settings')
+sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(2); tap('完成'); time.sleep(3); tap('設定裡也能滑'); time.sleep(3); shot('a_settings')
 for p in (C,K,M,W): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(8)
 demo=lambda *a:[sh('am broadcast -a com.android.systemui.demo '+k) for k in a]
 sh('settings put global sysui_demo_allowed 1')

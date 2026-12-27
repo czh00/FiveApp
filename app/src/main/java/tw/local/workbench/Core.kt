@@ -11,19 +11,23 @@ data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
 /**
  * 工作台的位置。小窗跟主視窗同比例，只是縮小，所以換位時 App 不用重新排版。
  * side = true：小窗在左邊；false：小窗在上面。
- * want 是使用者拖出來的大小；count 是目前有幾個小窗，放不下時會自動縮到剛好放得下。
+ * want 是使用者拖出來的大小；count 是目前有幾個小窗。
+ * 特地拉大而一排放不下時不縮回去，改成可以滑動：scroll 是已經滑了多少，maxScroll 是最多能滑多少。
  */
-class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = DEFAULT, count: Int = 0) {
+class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = DEFAULT, count: Int = 0, scroll: Float = 0f) {
     val scale: Float
     val main: Box
     val slots: List<Box>
+    val maxScroll: Int
+    val scroll: Float
 
     init {
         // 沒放大時多留一格給「＋」；特地拉大的話就不留，改從選單加 App
-        val need = (if (want > DEFAULT + 0.01f) count else count + 1).coerceIn(1, MAX_SMALL)
-        fun fit(n: Int) = if (side) { val mh = area.h - bar - gap; (area.h - gap * (n + 1f)) / (n * mh) }
+        val big = want > DEFAULT + 0.01f
+        val need = (if (big) count else count + 1).coerceIn(1, MAX_SMALL)
+        fun fit(n: Int): Float = if (side) { val mh = area.h - bar - gap; (area.h - gap * (n + 1f)) / (n * mh) }
             else { val mw = area.w - 2 * gap; (area.w - gap * (n + 1f)) / (n * mw) }
-        val s = minOf(want.coerceIn(MIN, MAX), fit(need))
+        val s = want.coerceIn(MIN, MAX).let { if (big) maxOf(minOf(it, fit(1)), minOf(DEFAULT, fit(need))) else minOf(it, fit(need)) }
         val n = (MAX_SMALL downTo need).firstOrNull { fit(it) >= s } ?: need
         scale = s
         if (side) {
@@ -31,7 +35,10 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = D
             val mw = ((area.w - 3 * gap) / (1 + s)).toInt()
             main = Box(area.r - gap - mw, area.t + bar, area.r - gap, area.t + bar + mh)
             val w = (mw * s).toInt(); val h = (mh * s).toInt()
-            val top = area.t + (area.h - (h * n + gap * (n - 1))) / 2
+            val all = h * n + gap * (n - 1)
+            maxScroll = maxOf(0, all + 2 * gap - area.h)
+            this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
+            val top = if (maxScroll > 0) area.t + gap - this.scroll.toInt() else area.t + (area.h - all) / 2
             slots = (0 until n).map { i ->
                 val t = top + i * (h + gap); Box(area.l + gap, t, area.l + gap + w, t + h)
             }
@@ -40,7 +47,10 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = D
             val mh = ((area.h - bar - 2 * gap) / (1 + s)).toInt()
             main = Box(area.l + gap, area.b - gap - mh, area.r - gap, area.b - gap)
             val w = (mw * s).toInt(); val h = (mh * s).toInt()
-            val left = area.l + (area.w - (w * n + gap * (n - 1))) / 2
+            val all = w * n + gap * (n - 1)
+            maxScroll = maxOf(0, all + 2 * gap - area.w)
+            this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
+            val left = if (maxScroll > 0) area.l + gap - this.scroll.toInt() else area.l + (area.w - all) / 2
             slots = (0 until n).map { i ->
                 val l = left + i * (w + gap); Box(l, area.t + gap, l + w, area.t + gap + h)
             }
@@ -87,6 +97,14 @@ object TaskParser {
             out += TaskInfo(m.groupValues[1].toInt(), m.groupValues[2], display, line.contains("visible=true"), type)
         }
         return out
+    }
+
+    /** 幫手直接傳回來的格式，跟 parse 的結果一樣，但不用另外開一個 am 程序。 */
+    fun write(l: List<TaskInfo>) = l.joinToString("\n") { "${it.id},${it.pkg},${it.display},${if (it.visible) 1 else 0},${it.type}" }
+
+    fun read(s: String): List<TaskInfo> = s.lines().mapNotNull { l ->
+        val a = l.split(",")
+        if (a.size != 5) null else TaskInfo(a[0].toIntOrNull() ?: return@mapNotNull null, a[1], a[2].toIntOrNull() ?: 0, a[3] == "1", a[4])
     }
 }
 
