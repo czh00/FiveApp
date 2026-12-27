@@ -43,13 +43,21 @@ if list(g)[0]!=C and g.get(C): ptap(C); time.sleep(5)
 b=lay()[C]; print('主視窗',list(lay())[0])
 sh(f'input -d 0 tap {b[0]+600} {b[1]+60}'); time.sleep(4); sh('input keyboard text HelloCopy'); time.sleep(3); shot('7_typed')
 sh('input keyboard keycombination 113 29'); time.sleep(1); sh('input keyboard keycombination 113 31'); time.sleep(2)
-print('◆ 標籤',wb('chip'),has('已複製文字，拖到要貼上的視窗')); shot('7_chip')
 m=re.search(r'chipAt (\d+),(\d+)',' '.join(wb('chipAt')[-1:]))
 if m:
     x,y=map(int,m.groups()); tx,ty=b[0]+600,b[1]+60
+    print('◆ 標籤',wb('chip')); shot('7_chip')
+    sh('input keyboard keyevent 123'); sh('input keyboard text X')
     sh(f'input -d 0 motionevent DOWN {x} {y}')
     for i in range(1,9): sh(f'input -d 0 motionevent MOVE {x+(tx-x)*i//8} {y+(ty-y)*i//8}')
     time.sleep(1); shot('7_drag'); sh(f'input -d 0 motionevent UP {tx} {ty}'); time.sleep(5); shot('7_pasted'); print(wb('paste'))
+    # 拖到小窗：把聯絡人換成小窗，再把同一段文字貼進去
+    sh('input keyboard keycombination 113 29'); sh('input keyboard keycombination 113 31'); time.sleep(1.5)
+    c=wb('chipAt')[-1:]; print(c); ptap(K); time.sleep(3); g=lay(); order('聯絡人變小窗'); s2=g[C]
+    m=re.search(r'chipAt (\d+),(\d+)',' '.join(wb('chipAt')[-1:])); x,y=map(int,m.groups()); tx=s2[0]+int(600*.22); ty=s2[1]+int(60*.22)
+    sh(f'input -d 0 motionevent DOWN {x} {y}')
+    for i in range(1,9): sh(f'input -d 0 motionevent MOVE {x+(tx-x)*i//8} {y+(ty-y)*i//8}')
+    shot('7_drag_small'); sh(f'input -d 0 motionevent UP {tx} {ty}'); time.sleep(4); print(wb('paste')); ptap(C); time.sleep(4); shot('7_small_result')
 print([l[:200] for l in wb('layout ') if 'bar=' not in l][:5]); print('=== 錯誤'); print('\n'.join(wb(r'(clip|modules|media|toggle|ui|inject|boot|corner):')[-20:]))
 
 print('===== 關掉設定裡也能滑'); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(4); tap('設定裡也能滑'); time.sleep(3); print(sh('settings get secure enabled_accessibility_services').strip(),owner())

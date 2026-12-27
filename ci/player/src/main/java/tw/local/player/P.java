@@ -20,6 +20,10 @@ public class P extends Activity implements SurfaceHolder.Callback {
         if (getPackageName().endsWith("2")) for (int i = 0; i < 50; i++) System.identityHashCode(new Object());
         am = getSystemService(AudioManager.class);
         am.hashCode(); ms = new MediaSession(this, "p"); ms.setActive(true);
+        ms.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { play(); }
+            @Override public void onPause() { pause("收到暫停指令"); }
+        });
         mp = MediaPlayer.create(this, getResources().getIdentifier("v", "raw", getPackageName()));
         mp.setLooping(true); ready = true;
     }

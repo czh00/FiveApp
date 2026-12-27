@@ -548,12 +548,12 @@ class WorkbenchActivity : Activity() {
         fun remove() { if (added) runCatching { windowManager.removeViewImmediate(v) }; added = false; v.removeAllViews() }
     }
 
-    private fun send(e: MotionEvent, p: Pane? = panes.firstOrNull()) {
+    /** ox、oy、k：視窗左上角和縮放，把手指位置換算成 App 裡的位置 */
+    private fun send(e: MotionEvent, p: Pane? = panes.firstOrNull(), ox: Float = 0f, oy: Float = 0f, k: Float = 1f) {
         if (p == null || p.display <= 0) return
         val n = e.pointerCount
         val pr = Array(n) { i -> MotionEvent.PointerProperties().also { e.getPointerProperties(i, it) } }
-        val co = Array(n) { i -> MotionEvent.PointerCoords().also { e.getPointerCoords(i, it); it.x = e.getX(i); it.y = e.getY(i) } }
-        if (peek != null && e.actionMasked == MotionEvent.ACTION_DOWN) Log.i("Workbench", "peekTouch ${p.display} ${co[0].x},${co[0].y}")
+        val co = Array(n) { i -> MotionEvent.PointerCoords().also { e.getPointerCoords(i, it); it.x = (e.getX(i) - ox) / k; it.y = (e.getY(i) - oy) / k } }
         val m = MotionEvent.obtain(
             e.downTime, e.eventTime, e.action, n, pr, co, e.metaState, e.buttonState,
             1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
@@ -657,6 +657,7 @@ class WorkbenchActivity : Activity() {
 
     private var peek: Pane? = null
     private var peekDim: View? = null
+    private var peekCap: View? = null
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun startPeek(p: Pane) {
@@ -665,7 +666,7 @@ class WorkbenchActivity : Activity() {
         peek = p
         glass?.show(false); chip?.remove()
         val dim = FrameLayout(this).apply {
-            setBackgroundColor(0x99000000.toInt()); contentDescription = "結束放大操作"; setOnClickListener { endPeek() }
+            setBackgroundColor(0x99000000.toInt())
         }
         val a = pl.area
         val k = minOf(a.w * 0.72f / pl.main.w, (a.h - Hub.dp(64)) * 0.86f / pl.main.h)
@@ -681,7 +682,18 @@ class WorkbenchActivity : Activity() {
         p.view.outlineProvider = round(k); p.view.invalidateOutline()
         p.view.animate().cancel()
         p.view.animate().x(x).y(y).scaleX(k).scaleY(k).alpha(1f).setDuration(260).setInterpolator(ease).start()
-        p.view.setOnTouchListener { _, e -> send(e, p); true }
+        // 最上面蓋一層收觸控：碰到視窗就轉給 App，碰到外面就縮回去
+        val cap = View(this).apply { contentDescription = "結束放大操作" }
+        var inside = false
+        cap.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                inside = e.x >= x && e.x < x + w && e.y >= y && e.y < y + h
+                Log.i("Workbench", "peekTouch ${p.display} $inside ${((e.x - x) / k).toInt()},${((e.y - y) / k).toInt()}")
+            }
+            if (inside) send(e, p, x, y, k) else if (e.actionMasked == MotionEvent.ACTION_UP) endPeek()
+            true
+        }
+        root.addView(cap, FrameLayout.LayoutParams(-1, -1)); peekCap = cap
         if (p.display > 0) runCatching { Hub.remote?.focusDisplay(p.display) }
         Log.i("Workbench", "peek ${p.pkg}=${x.toInt()},${y.toInt()},${(x + w).toInt()},${(y + h).toInt()}")
     }
@@ -690,7 +702,7 @@ class WorkbenchActivity : Activity() {
         val p = peek ?: return
         peek = null
         peekDim?.let { d -> d.animate().alpha(0f).setDuration(140).withEndAction { root.removeView(d) }.start() }; peekDim = null
-        p.view.setOnTouchListener(SmallTouch(p))
+        peekCap?.let { root.removeView(it) }; peekCap = null
         if (picker == null) glass?.show(true)
         if (back) { relayout(true); focusMain() }
     }
@@ -775,9 +787,13 @@ class WorkbenchActivity : Activity() {
     // ── 跨視窗貼上：複製後跳出標籤，拖到哪就貼到哪 ─────────────────────────────
 
     private var chip: Chip? = null
+    private var chipAt = 0L
 
     private fun showChip(mime: String) {
         if (leaving || panes.isEmpty() || peek != null || !Hub.showing) return
+        // 複製一次系統有時會通知兩次
+        if (chip != null && SystemClock.uptimeMillis() - chipAt < 1200) return
+        chipAt = SystemClock.uptimeMillis()
         chip?.remove()
         chip = Chip(when {
             mime.startsWith("image/") -> "圖片"
@@ -794,7 +810,7 @@ class WorkbenchActivity : Activity() {
             background = GradientDrawable().apply { setColor(0xFFFBBF24.toInt()); cornerRadius = Hub.dp(24).toFloat() }
         }
         private val lp = WindowManager.LayoutParams(
-            -2, Hub.dp(48), WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            -2, Hub.dp(44), WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -805,11 +821,11 @@ class WorkbenchActivity : Activity() {
         init {
             v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
             val m = plan!!.main
-            lp.x = m.l + (m.w - v.measuredWidth) / 2; lp.y = m.b - Hub.dp(76)
+            lp.x = m.l + (m.w - v.measuredWidth) / 2; lp.y = maxOf(Hub.dp(4), m.t - Hub.dp(46)) // 放在主視窗上緣外面，不擋 App 也不擋鍵盤
             v.setOnTouchListener { _, e -> touch(e); true }
             runCatching { windowManager.addView(v, lp) }
-            Hub.ui.postDelayed(gone, 9000)
-            Log.i("Workbench", "chipAt ${lp.x + v.measuredWidth / 2},${lp.y + Hub.dp(24)}")
+            Hub.ui.postDelayed(gone, 12000)
+            Log.i("Workbench", "chipAt ${lp.x + v.measuredWidth / 2},${lp.y + Hub.dp(22)}")
         }
 
         private fun touch(e: MotionEvent) {
