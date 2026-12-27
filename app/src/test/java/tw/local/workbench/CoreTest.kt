@@ -70,4 +70,36 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
         assertEquals(listOf("x.y"), b[0].apps)
         assertEquals(3, GroupText.put(a, Group("新", listOf("c.d"))).size)
     }
+
+    @Test fun planResizes() {
+        val area = Box(0, 60, 2560, 1480)
+        for (side in listOf(true, false)) for (count in 0..4) for (want in listOf(0.05f, 0.12f, 0.22f, 0.3f, 0.4f, 0.5f, 0.9f)) {
+            val p = Plan(area, side, 16, 48, want, count)
+            assertTrue("放得下 $count 個", p.slots.size >= count)
+            val all = p.slots + p.main
+            all.forEach { assertTrue("$it 超出", it.l >= area.l && it.t >= area.t && it.r <= area.r && it.b <= area.b) }
+            for (i in all.indices) for (j in i + 1 until all.size) assertFalse(overlap(all[i], all[j]))
+        }
+        // 平常不管幾個小窗，沒滿就一定留著「＋」
+        for (c in 0..3) assertTrue(Plan(area, true, 16, 48, Plan.DEFAULT, c).slots.size > c)
+        // 拖到哪，分隔線就停在哪
+        val r = Plan.ratioAt(area, true, 16, 48, 800f)
+        val q = Plan(area, true, 16, 48, r, 1)
+        assertEquals(800f, q.main.l - 8f, 4f)
+        val r2 = Plan.ratioAt(area, false, 16, 48, 400f)
+        val q2 = Plan(area, false, 16, 48, r2, 1)
+        assertEquals(400f, (q2.slots[0].b + q2.main.t) / 2f, 4f)
+    }
+
+    @Test fun hitFindsPane() {
+        val p = Plan(Box(0, 60, 2560, 1480), true, 16, 48)
+        assertEquals(0, p.hit(p.main.l + 5f, p.main.t + 5f))
+        assertEquals(2, p.hit(p.slots[1].l + 5f, p.slots[1].t + 5f))
+        assertEquals(-1, p.hit(1f, 61f))
+    }
+
+    @Test fun mediaMarks() {
+        assertEquals(mapOf("a.b" to true, "c.d" to false), MediaParser.marks("a.b=1,c.d=0"))
+        assertEquals(emptyMap<String, Boolean>(), MediaParser.marks(""))
+    }
 }

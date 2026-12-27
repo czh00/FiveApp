@@ -11,19 +11,24 @@ data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
 /**
  * 工作台的位置。小窗跟主視窗同比例，只是縮小，所以換位時 App 不用重新排版。
  * side = true：小窗在左邊；false：小窗在上面。
+ * want 是使用者拖出來的大小；count 是目前有幾個小窗，放不下時會自動縮到剛好放得下。
  */
-class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int) {
+class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = DEFAULT, count: Int = 0) {
     val scale: Float
     val main: Box
     val slots: List<Box>
 
     init {
-        val n = MAX_SMALL
+        // 沒放大時多留一格給「＋」；特地拉大的話就不留，改從選單加 App
+        val need = (if (want > DEFAULT + 0.01f) count else count + 1).coerceIn(1, MAX_SMALL)
+        fun fit(n: Int) = if (side) { val mh = area.h - bar - gap; (area.h - gap * (n + 1f)) / (n * mh) }
+            else { val mw = area.w - 2 * gap; (area.w - gap * (n + 1f)) / (n * mw) }
+        val s = minOf(want.coerceIn(MIN, MAX), fit(need))
+        val n = (MAX_SMALL downTo need).firstOrNull { fit(it) >= s } ?: need
+        scale = s
         if (side) {
             val mh = area.h - bar - gap
-            val s = minOf(0.22f, (area.h - gap * (n + 1f)) / (n * mh))
             val mw = ((area.w - 3 * gap) / (1 + s)).toInt()
-            scale = s
             main = Box(area.r - gap - mw, area.t + bar, area.r - gap, area.t + bar + mh)
             val w = (mw * s).toInt(); val h = (mh * s).toInt()
             val top = area.t + (area.h - (h * n + gap * (n - 1))) / 2
@@ -32,9 +37,7 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int) {
             }
         } else {
             val mw = area.w - 2 * gap
-            val s = minOf(0.22f, (area.w - gap * (n + 1f)) / (n * mw))
             val mh = ((area.h - bar - 2 * gap) / (1 + s)).toInt()
-            scale = s
             main = Box(area.l + gap, area.b - gap - mh, area.r - gap, area.b - gap)
             val w = (mw * s).toInt(); val h = (mh * s).toInt()
             val left = area.l + (area.w - (w * n + gap * (n - 1))) / 2
@@ -44,7 +47,23 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int) {
         }
     }
 
-    companion object { const val MAX_SMALL = 4 }
+    /** 這個位置（螢幕座標）落在哪個視窗：0 主視窗、1 起是小窗、-1 沒有 */
+    fun hit(x: Float, y: Float): Int = if (main.has(x, y)) 0 else slots.indexOfFirst { it.has(x, y) }.let { if (it < 0) -1 else it + 1 }
+
+    companion object {
+        const val MAX_SMALL = 4
+        const val DEFAULT = 0.22f
+        const val MIN = 0.12f
+        const val MAX = 0.5f
+
+        /** 分隔線拖到 pos 時，小窗應該是主視窗的幾倍 */
+        fun ratioAt(area: Box, side: Boolean, gap: Int, bar: Int, pos: Float): Float {
+            val all = if (side) area.w - 3f * gap else area.h - bar - 2f * gap
+            val small = if (side) pos - area.l - 1.5f * gap else pos - area.t - gap - bar / 2f
+            val t = (small / all).coerceIn(0.01f, 0.45f)
+            return (t / (1 - t)).coerceIn(MIN, MAX)
+        }
+    }
 }
 
 data class TaskInfo(
@@ -93,6 +112,11 @@ object AppSearch {
 
 /** 從 dumpsys media_session 讀出每個 App 的播放狀態。 */
 object MediaParser {
+    /** 「a.b=1,c.d=0」→ 哪些 App 正在播（true）或暫停中（false） */
+    fun marks(s: String): Map<String, Boolean> = s.split(",").mapNotNull {
+        val i = it.lastIndexOf('='); if (i <= 0) null else it.substring(0, i) to (it.substring(i + 1) == "1")
+    }.toMap()
+
     private val pkgRe = Regex("""\bpackage=(\S+)""")
     private val stateRe = Regex("""state=PlaybackState \{state=(\w+)""")
 

@@ -19,6 +19,7 @@ import rikka.shizuku.Shizuku
 /** 只做一件事：把手勢打開。平常不用進來。 */
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
+    private var asked = false
     private val listener: () -> Unit = { render() }
 
     override fun onCreate(b: Bundle?) {
@@ -79,11 +80,12 @@ class MainActivity : Activity() {
 
         card("Shizuku Next", when {
             Hub.granted() -> "已連線（${Hub.shizukuVersion() ?: "版本不明"}）"
-            Hub.running() -> "點一下授權"
+            Hub.running() && asked -> "還沒授權成功。授權畫面一閃就不見的話，把平板重新開機，再啟動 Shizuku 試一次"
+            Hub.running() -> "點一下授權，選「一律允許」"
             Hub.shizukuVersion() == null -> "還沒安裝。點一下去下載"
             else -> "還沒啟動。點一下打開，按「啟動」後再回來"
         }, mark(Hub.granted()), if (Hub.granted()) null else { {
-            if (Hub.running()) runCatching { Shizuku.requestPermission(1) }
+            if (Hub.running()) { asked = true; runCatching { Shizuku.requestPermission(1) } }
             else startActivity(Hub.shizukuIntent())
         } })
         if (Hub.shizukuVersion() != null && !Hub.isNext())
@@ -125,6 +127,10 @@ class MainActivity : Activity() {
             "打開" to "在任何 App 裡，從右下角的小圓弧往內滑",
             "換位" to "點左邊的小窗",
             "加 App" to "點 ＋",
+            "調整大小" to "拖主視窗和小窗中間那條線，點兩下恢復",
+            "小窗播放、暫停" to "點小窗右下角的按鈕",
+            "不換位操作小窗" to "長按小窗，選「放大操作」",
+            "跨視窗貼上" to "複製後，把跳出來的黃色標籤拖到要貼的地方",
             "移除" to "小窗往左滑",
             "排順序、固定" to "長按小窗，拖動或放開",
             "工作組" to "點主視窗上面的 •••，選「工作組」，可以存起來、放到桌面",
@@ -136,8 +142,33 @@ class MainActivity : Activity() {
             r.addView(text(b, 16f), LinearLayout.LayoutParams(0, -2, 1f))
             root.addView(r)
         }
-        root.addView(text("銀行、Netflix 這類禁止截圖的 App，放進工作台可能會是黑畫面。\n「設定」和「檔案」這類系統 App 開著時會擋掉右下角手勢，可以改從通知按「打開工作台」。", 13f, 0xFF93A1AB.toInt())
+        root.addView(text("銀行、Netflix 這類禁止截圖的 App，放進工作台可能會是黑畫面。", 13f, 0xFF93A1AB.toInt())
             .apply { setPadding(0, Hub.dp(18), 0, 0) })
+        support()
         root.addView(text("版本 " + packageManager.getPackageInfo(packageName, 0).versionName, 13f, 0xFF93A1AB.toInt()))
+    }
+
+    private fun open(url: String) = runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        .onFailure { Hub.toast("打不開瀏覽器") }
+
+    private fun support() {
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(0xFF1F2A32.toInt()); cornerRadius = Hub.dp(16).toFloat() }
+            val p = Hub.dp(18); setPadding(p, p, p, Hub.dp(8))
+        }
+        c.addView(text("☕ 支持開發・回報問題", 17f))
+        c.addView(text("本 App 永久免費、不鎖功能。大部分改進來自網友回報；覺得好用的話，歡迎請開發者喝杯咖啡，讓工具繼續更新。", 14f, 0xFFB6C2CA.toInt()))
+        val git = "https://github.com/steve19860004/tablet-workbench/issues/new?template="
+        listOf(
+            "☕ 支持開發（贊助）" to "https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=workbench",
+            "🐞 回報 bug" to git + "bug.yml",
+            "💡 提功能建議" to git + "feature.yml",
+            "📖 圖文教學" to "https://steve19860004.github.io/timeline-macrodroid-guide/workbench.html"
+        ).forEach { (t, u) ->
+            c.addView(text(t, 16f, 0xFFFBBF24.toInt()).apply { gravity = Gravity.CENTER_VERTICAL; setOnClickListener { open(u) } },
+                LinearLayout.LayoutParams(-1, Hub.dp(48)))
+        }
+        root.addView(c, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(24); bottomMargin = Hub.dp(16) })
     }
 }

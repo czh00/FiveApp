@@ -138,6 +138,96 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
         TaskParser.parse(exec("am stack list")).firstOrNull { it.display == displayId }?.let { focus(it.id) }
     }
 
+    // ── 0.4.0：右下角手勢、小窗播放鍵、跨視窗貼上 ─────────────────
+
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var cb: ICallback? = null
+    private var corner: Corner? = null
+
+    private fun <T> onUi(or: T, f: () -> T): T {
+        val t = java.util.concurrent.FutureTask { f() }
+        ui.post(t)
+        return runCatching { t.get(3, TimeUnit.SECONDS) }
+            .getOrElse { Log.w("Workbench", "ui: ${it.cause ?: it}"); or }
+    }
+
+    override fun callback(c: ICallback?) {
+        cb = c
+        ui.post { runCatching { clip.hashCode() }.onFailure { Log.w("Workbench", "clip: ${it.cause ?: it}") } }
+    }
+
+    /** 有 shell 身分的懸浮窗不會被「設定」「檔案」藏起來。 */
+    override fun corner(on: Boolean, density: Float): Boolean = onUi(false) {
+        val wm = shellCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        corner?.let { runCatching { wm.removeViewImmediate(it) } }; corner = null
+        if (on) {
+            val v = Corner(shellCtx, density) { runCatching { cb?.open() } }
+            wm.addView(v, Corner.params(density).apply { packageName = "com.android.shell" })
+            corner = v
+        }
+        true
+    }
+
+    /** 只看「有沒有複製新的東西」和它的種類，不讀內容。 */
+    private val clip by lazy {
+        val c = android.content.ClipboardManager::class.java
+            .getDeclaredConstructor(Context::class.java, android.os.Handler::class.java)
+            .apply { isAccessible = true }.newInstance(shellCtx, ui)
+        c.addPrimaryClipChangedListener {
+            val d = runCatching { c.primaryClipDescription }.getOrNull()
+            val mime = d?.let { if (it.mimeTypeCount > 0) it.getMimeType(0) else null } ?: "text/plain"
+            runCatching { cb?.copied(mime) }
+        }
+        c
+    }
+
+    private val sessions by lazy {
+        android.media.session.MediaSessionManager::class.java.getDeclaredConstructor(Context::class.java)
+            .apply { isAccessible = true }.newInstance(shellCtx)
+    }
+
+    private fun controllers() = sessions.getActiveSessions(null)
+    private fun playing(c: android.media.session.MediaController) = when (c.playbackState?.state) {
+        android.media.session.PlaybackState.STATE_PLAYING, android.media.session.PlaybackState.STATE_BUFFERING -> true
+        android.media.session.PlaybackState.STATE_PAUSED -> false
+        else -> null
+    }
+
+    override fun media(): String = runCatching {
+        controllers().mapNotNull { c -> playing(c)?.let { c.packageName to it } }.groupBy({ it.first }, { it.second })
+            .map { (p, v) -> p + "=" + if (v.any { it }) 1 else 0 }.joinToString(",")
+    }.getOrElse { Log.w("Workbench", "media: ${it.cause ?: it}"); "" }
+
+    override fun toggleMedia(pkg: String) {
+        runCatching {
+            val all = controllers().filter { it.packageName == pkg && playing(it) != null }
+            val on = all.filter { playing(it) == true }
+            if (on.isNotEmpty()) on.forEach { it.transportControls.pause() } else all.firstOrNull()?.transportControls?.play()
+        }.onFailure { Log.w("Workbench", "toggle: ${it.cause ?: it}") }
+    }
+
+    override fun paste(displayId: Int, x: Float, y: Float) {
+        Thread {
+            focusDisplay(displayId)
+            Thread.sleep(150)
+            if (x >= 0) {
+                val t = SystemClock.uptimeMillis()
+                for (a in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, x, y, 0)
+                    e.source = InputDevice.SOURCE_TOUCHSCREEN
+                    inject(displayId, e); e.recycle(); Thread.sleep(40)
+                }
+                Thread.sleep(600) // 等輸入框準備好
+            }
+            val t = SystemClock.uptimeMillis()
+            val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+            fun k(a: Int, c: Int, m: Int) = inject(displayId, KeyEvent(t, SystemClock.uptimeMillis(), a, c, 0, m, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+            k(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, ctrl)
+            k(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, ctrl); k(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_V, ctrl)
+            k(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0)
+        }.start()
+    }
+
     override fun destroy() {
         displays.values.forEach { runCatching { it.release() } }
         exitProcess(0)

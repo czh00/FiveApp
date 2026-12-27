@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import android.view.*
 import kotlin.math.hypot
 
@@ -33,6 +34,7 @@ class TriggerService : Service() {
         nm.createNotificationChannel(NotificationChannel("need", "Shizuku 沒啟動的提醒", NotificationManager.IMPORTANCE_DEFAULT))
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, status(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, status())
+        Hub.onOpen = { open() }
         Hub.listeners += listener
         Hub.bind()
         update()
@@ -77,64 +79,50 @@ class TriggerService : Service() {
     }
 
     override fun onDestroy() {
-        Hub.listeners -= listener; Hub.ui.removeCallbacks(remind); nm.cancel(2); hide(); super.onDestroy()
+        Hub.listeners -= listener; Hub.ui.removeCallbacks(remind); nm.cancel(2); Hub.onOpen = null; want(false); super.onDestroy()
     }
 
-    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); hide(); update() }
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (by == 2) { hide(); show() } }
+
+    /** 0 沒有、1 由 Shizuku 畫、2 由 App 自己畫 */
+    private var by = 0
+    private var by0: IRemote? = null
+
+    /** 優先請 Shizuku 畫，這樣「設定」「檔案」裡也看得到；不行才自己畫。 */
+    private fun want(on: Boolean) {
+        val r = Hub.remote
+        if (!on) {
+            hide()
+            if (by == 1 && r != null) Hub.io.execute { runCatching { r.corner(false, 1f) } }
+            by = 0; by0 = null; return
+        }
+        if (r == null) { by = 2; by0 = null; show(); return }
+        if (by0 === r && by != 0) return
+        by0 = r; by = 1
+        val d = resources.displayMetrics.density
+        Hub.io.execute {
+            val ok = runCatching { r.corner(true, d) }.getOrDefault(false)
+            Hub.ui.post {
+                Log.i("Workbench", "corner remote=$ok")
+                if (by0 !== r || by != 1) return@post
+                if (ok) hide() else { by = 2; show() }
+            }
+        }
+    }
 
     private fun hide() { corner?.let { runCatching { wm.removeView(it) } }; corner = null }
 
     private fun update() {
         if (!Hub.enabled) { stopSelf(); return }
         watch()
-        if (Hub.showing) hide() else show()
+        want(!Hub.showing)
     }
 
     private fun show() {
         if (corner != null) return
-        val s = Hub.dp(44)
-        val v = Corner(this)
-        val p = WindowManager.LayoutParams(
-            s, s, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.END; title = "工作台角落" }
-        if (runCatching { wm.addView(v, p) }.isSuccess) corner = v
-    }
-
-    private inner class Corner(c: Context) : View(c) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = Hub.dp(3).toFloat(); strokeCap = Paint.Cap.ROUND
-        }
-        private var x0 = 0f; private var y0 = 0f; private var fired = false
-
-        override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
-        }
-
-        // 一小段圓弧提示位置：深淺各畫一次，任何底色都看得到
-        override fun onDraw(c: Canvas) {
-            val m = Hub.dp(7).toFloat(); val d = Hub.dp(30).toFloat()
-            paint.color = 0x40000000; paint.strokeWidth = Hub.dp(5).toFloat()
-            c.drawArc(width - m - d, height - m - d, width - m, height - m, 10f, 70f, false, paint)
-            paint.color = 0xB3FFFFFF.toInt(); paint.strokeWidth = Hub.dp(3).toFloat()
-            c.drawArc(width - m - d, height - m - d, width - m, height - m, 10f, 70f, false, paint)
-        }
-
-        override fun onTouchEvent(e: MotionEvent): Boolean {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; fired = false }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = x0 - e.rawX; val dy = y0 - e.rawY
-                    if (!fired && dx > Hub.dp(16) && hypot(dx, dy) > Hub.dp(36)) {
-                        fired = true
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        open()
-                    }
-                }
-            }
-            return true
-        }
+        val d = resources.displayMetrics.density
+        val v = Corner(this, d) { open() }
+        if (runCatching { wm.addView(v, Corner.params(d)) }.isSuccess) corner = v
     }
 
     private fun open() {

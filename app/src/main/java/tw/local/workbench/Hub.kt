@@ -37,6 +37,10 @@ object Hub {
     var side: Boolean
         get() = prefs.getBoolean("side", true)
         set(v) = prefs.edit().putBoolean("side", v).apply()
+    /** 小窗是主視窗的幾倍（拖分隔線調整） */
+    var ratio: Float
+        get() = prefs.getFloat("ratio", Plan.DEFAULT)
+        set(v) = prefs.edit().putFloat("ratio", v).apply()
     /** 上次的小窗組合；固定的前面加 ! */
     var group: List<String>
         get() = prefs.getString("group", "")!!.split(",").filter { it.isNotBlank() }
@@ -85,10 +89,18 @@ object Hub {
         !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
+    var onOpen: (() -> Unit)? = null
+    var onCopied: ((String) -> Unit)? = null
+    private val cb = object : ICallback.Stub() {
+        override fun open() { ui.post { onOpen?.invoke() } }
+        override fun copied(mime: String) { ui.post { onCopied?.invoke(mime) } }
+    }
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
             binding = false
             remote = if (b != null && b.pingBinder()) IRemote.Stub.asInterface(b) else null
+            runCatching { remote?.callback(cb) }
             ui.post { changed() }
         }
         override fun onServiceDisconnected(n: ComponentName?) {
