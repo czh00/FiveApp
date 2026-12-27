@@ -2,7 +2,9 @@ package tw.local.workbench
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.res.Configuration
 import android.util.Log
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 
@@ -16,6 +18,10 @@ class CornerService : AccessibilityService() {
     override fun onServiceConnected() { now = this; Log.i("Workbench", "cornerService on"); Hub.changed() }
     override fun onUnbind(i: Intent?): Boolean { gone(); return false }
     override fun onDestroy() { gone(); super.onDestroy() }
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        if (v != null) { corner(false); corner(true) }
+    }
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
@@ -33,7 +39,10 @@ class CornerService : AccessibilityService() {
         val ok = runCatching {
             wm.addView(c, Corner.params(d).apply {
                 type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                fitInsetsTypes = android.view.WindowInsets.Type.systemBars() // 跟一般懸浮窗一樣，不要壓到底部手勢列
+                // 這種視窗不會自動避開底部手勢列，壓到的話往內滑會變成叫出 Google 助理
+                val n = Hub.app.getSystemService(WindowManager::class.java).maximumWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                x = n.right; y = n.bottom
             })
         }.onFailure { Log.w("Workbench", "corner: $it") }.isSuccess
         if (ok) v = c

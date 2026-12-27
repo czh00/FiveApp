@@ -15,7 +15,7 @@ def owner():
     b=o[i:i+2600]; return dict(type=re.findall(r'ty=(\w+)',b)[:1],vis=re.findall(r'isVisible=(\w+)',b)[:1],hidden=re.findall(r'mForceHideNonSystemOverlayWindow=\w+',b)[:1])
 def L(p): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p)
 def swin(t):
-    x,y=corner(); print('角落',x,y); swipe(x,y,x-300,y-200); time.sleep(12); order(t)
+    time.sleep(3); x,y=corner(); print('角落',x,y); swipe(x,y,x-300,y-200); time.sleep(12); order(t)
 def play(): return [n for n in re.findall(r'content-desc="((?:暫停|播放) [^"]+)"',dump())]
 sh('settings put secure show_ime_with_hard_keyboard 0'); sh('settings put system screen_off_timeout 1800000')
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3)
@@ -47,7 +47,7 @@ def drag(to,shotname=None):
 drag(900,'4_dragging'); shot('4_big')
 print('display 尺寸',re.findall(r'"workbench"[^\n]*?real (\d+ x \d+)',sh('dumpsys display'))[:4])
 drag(300); shot('4_small'); drag(560); 
-g=grip(); sh(f'input -d 0 tap {g[0]} {g[1]}; input -d 0 tap {g[0]} {g[1]}'); time.sleep(4); order('點兩下恢復'); print(wb('ratio')[-1:])
+g=grip() or (0,0); sh(f'input -d 0 tap {g[0]} {g[1]}; input -d 0 tap {g[0]} {g[1]}'); time.sleep(4); order('點兩下恢復'); print(wb('ratio')[-1:])
 print('===== 5 小窗播放鍵、放大操作')
 print('◆ 前',st(),play())
 for w in ('暫停','播放'):
