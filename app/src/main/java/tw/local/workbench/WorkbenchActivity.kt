@@ -235,6 +235,7 @@ class WorkbenchActivity : Activity() {
         Hub.ui.postDelayed({
             // App 搬回平板時會閃過別的畫面，先用同一張畫面蓋住，搬好再淡出
             val cover = cover(keep)
+            rest(cover)
             Hub.io.execute {
                 val r = Hub.remote
                 val task = keep?.let { k -> Hub.tasks().firstOrNull { it.display == k.display }?.id }
@@ -255,6 +256,16 @@ class WorkbenchActivity : Activity() {
                 }
             }
         }, 220)
+    }
+
+    /**
+     * 蓋好之後就讓下面的工作台停止重畫。影片還在播的話，它會一直畫到自己被藏起來，
+     * 這時系統不再收畫面，繪圖執行緒會卡在等空位（最久 4 秒），主執行緒跟著卡住，就變成「沒有回應」。
+     */
+    private fun rest(cover: View?) {
+        val stop = { panes.forEach { it.view.visibility = View.GONE } }
+        // 等蓋住的那張真的畫出來再停，不然會閃一下
+        if (cover == null) stop() else cover.postOnAnimation { cover.postOnAnimation { stop() } }
     }
 
     private val overlayWm get() = Hub.app.getSystemService(WindowManager::class.java)
