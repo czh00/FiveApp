@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         if (ready && Hub.remote != null) card("「設定」「檔案」裡也能滑",
             "這兩個 App 會藏起一般的懸浮窗。打開後改用無障礙服務放右下角的小圓弧，不會讀取畫面", Switch(this).apply {
                 isChecked = Hub.deep; contentDescription = "設定裡也能滑"
-                setOnCheckedChangeListener { _, on -> Hub.setDeep(on) }
+                setOnCheckedChangeListener { _, on -> Hub.useDeep(on) }
             }, null)
         if (ready && Hub.remote != null) card("可以同時播放",
             "兩個 App 的影片不會互相暫停。整台平板都有效，移除本 App 前請先關掉", Switch(this).apply {

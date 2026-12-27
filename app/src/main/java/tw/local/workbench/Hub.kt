@@ -67,7 +67,7 @@ object Hub {
         get() = prefs.getBoolean("deep", false)
         private set(v) = prefs.edit().putBoolean("deep", v).apply()
 
-    fun setDeep(on: Boolean) {
+    fun useDeep(on: Boolean) {
         deep = on
         if (!on) { CornerService.now?.disableSelf(); changed(); return }
         deepFor = null; keepDeep()
