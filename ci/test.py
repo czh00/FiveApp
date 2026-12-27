@@ -84,29 +84,27 @@ def swin(t):
 svc('啟用後'); time.sleep(1); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); shot('01_main')
 for p in (K,D,C): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(9)
 swin('打開後'); shot('02_open')
-item(1); shot('03_groups_empty'); tap('＋ 把目前這組存起來'); time.sleep(3); field('work1'); shot('04_name'); sh('input keyboard -d 0 keyevent 66'); time.sleep(3); shot('05_saved'); order('存 work1')
-# 換掉幾個 App，存成第二組
-for k in (K,): 
-    b=lay().get(k)
-    if b and b[0]<100: x,y=mid(b); sh(f'input -d 0 swipe {x} {y} {x-300} {y} 150'); time.sleep(3)
-ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(3); sh('input keyboard -d 0 text messages'); time.sleep(2); sh('input keyboard -d 0 keyevent 66'); time.sleep(7); order('換過 App')
-item(1); tap('＋ 把目前這組存起來'); time.sleep(3); field('play2'); tap('儲存'); time.sleep(3)
-item(1); shot('06_groups'); tap('打開 work1'); time.sleep(9); order('切到 work1'); shot('07_work1'); tasks('切到 work1')
-item(1); tap('打開 play2'); time.sleep(9); order('切到 play2')
-item(1); tap('放到桌面'); time.sleep(4); shot('08_pin')
-for t in ('Add to home screen','ADD TO HOME SCREEN','Add automatically'):
-    if box(t): tap(t); break
-time.sleep(4); sh('input keyboard -d 0 keyevent 3'); time.sleep(5); shot('09_home')
-tap('work1'); time.sleep(12); order('從桌面捷徑'); shot('10_shortcut')
-sh('input keyboard -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench'); time.sleep(4); print(subprocess.run(['adb','logcat','-c']))
-tap('work1'); time.sleep(16); order('App 沒開著時點捷徑'); shot('11_cold'); svc('從捷徑冷啟動後')
-item(1); tap('刪除'); time.sleep(1); tap('確定？'); time.sleep(3); shot('12_deleted'); sh('input -d 0 tap 60 60'); time.sleep(1)
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(4)
-print('===== 重開機'); subprocess.run(['adb','reboot']); time.sleep(20); subprocess.run(['adb','wait-for-device'])
-for _ in range(60):
-    if sh('getprop sys.boot_completed').strip()=='1': break
-    time.sleep(3)
-time.sleep(25); sh('input keyevent 82'); sh('wm dismiss-keyguard'); svc('重開機，Shizuku 還沒啟動'); shot('13_boot')
-time.sleep(75); svc('再等 75 秒'); sh('cmd statusbar expand-notifications'); time.sleep(3); shot('14_notify'); sh('cmd statusbar collapse')
-print(subprocess.run(['bash','startsz.sh'],capture_output=True,text=True).stdout); time.sleep(8); svc('Shizuku 啟動後')
-sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%C); time.sleep(15); swin('重開機後滑進來'); shot('15_after_boot'); tasks('重開機後')
+item(1); tap('＋ 把目前這組存起來'); time.sleep(3); field('work1'); sh('input keyboard -d 0 keyevent 66'); time.sleep(3)
+item(1); tap('放到桌面'); time.sleep(4); tap('Add to home screen'); time.sleep(4); sh('input keyboard -d 0 keyevent 3'); time.sleep(5); shot('09_home')
+def boot(tag,start):
+    print('===== 重開機',tag,re.findall(r'stopped=\w+',sh('dumpsys package tw.local.workbench'))[:2]); subprocess.run(['adb','reboot']); time.sleep(20); subprocess.run(['adb','wait-for-device'])
+    for _ in range(60):
+        if sh('getprop sys.boot_completed').strip()=='1': break
+        time.sleep(3)
+    subprocess.run(['adb','logcat','-G','16M']); time.sleep(25); sh('input keyevent 82'); sh('wm dismiss-keyguard')
+    if start: print(subprocess.run(['bash','startsz.sh'],capture_output=True,text=True).stdout[-200:]); time.sleep(8)
+    for k in range(4):
+        svc(tag+' +%d 秒'%(25+k*20))
+        if 'TriggerService' in sh('dumpsys activity services tw.local.workbench'): break
+        time.sleep(20)
+    print(re.findall(r'stopped=\w+',sh('dumpsys package tw.local.workbench'))[:2], '開機廣播:', [l.strip()[:200] for l in sh('dumpsys activity broadcasts').splitlines() if 'tw.local.workbench' in l][:6])
+    print([l[:220] for l in subprocess.run(['adb','logcat','-d'],capture_output=True,text=True,errors='replace').stdout.splitlines() if 'tw.local.workbench' in l or ' Workbench' in l][:14])
+time.sleep(15)
+boot('A 沒有 Shizuku',False); shot('13_boot')
+time.sleep(80); svc('等 80 秒後'); sh('cmd statusbar expand-notifications'); time.sleep(3); shot('14_notify'); sh('cmd statusbar collapse'); time.sleep(2)
+tap('work1'); time.sleep(6); shot('14b_noshizuku'); sh('input keyevent 3'); time.sleep(3)
+print(subprocess.run(['bash','startsz.sh'],capture_output=True,text=True).stdout[-200:]); time.sleep(8); svc('Shizuku 啟動後')
+tap('work1'); time.sleep(16); order('重開機後點捷徑'); shot('15_after_boot')
+sh('input keyboard -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench'); time.sleep(4); sh('input keyevent 3'); time.sleep(3); subprocess.run(['adb','logcat','-c'])
+tap('work1'); time.sleep(18); order('App 沒開著時點捷徑'); shot('16_cold'); svc('從捷徑冷啟動後')
+item(1); tap('刪除'); time.sleep(1); tap('確定？'); time.sleep(3); shot('17_deleted')
