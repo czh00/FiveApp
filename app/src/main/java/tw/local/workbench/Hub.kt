@@ -22,6 +22,10 @@ object Hub {
     lateinit var app: Context
     val ui = Handler(Looper.getMainLooper())
     val io = Executors.newSingleThreadExecutor()
+    /** 讀圖示這類慢慢來的事，不擋畫面也不擋 io */
+    val load = Executors.newSingleThreadExecutor()
+    /** 給系統回報結果用，不佔主執行緒 */
+    val back by lazy { Handler(android.os.HandlerThread("back").apply { start() }.looper) }
     @Volatile var remote: IRemote? = null
     private var binding = false
     val listeners = mutableSetOf<() -> Unit>()
@@ -41,6 +45,13 @@ object Hub {
     var ratio: Float
         get() = prefs.getFloat("ratio", Plan.DEFAULT)
         set(v) = prefs.edit().putFloat("ratio", v).apply()
+    /** 工作台開著時把螢幕降到 60Hz */
+    var saver: Boolean
+        get() = prefs.getBoolean("saver", true)
+        set(v) = prefs.edit().putBoolean("saver", v).apply()
+    /** 螢幕有沒有比 60Hz 更快的模式；沒有的話「省電」開關就沒有意義 */
+    fun fastScreen() = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+        .getDisplay(0)?.supportedModes?.any { it.refreshRate > 62f } == true
     /** 上次的小窗組合；固定的前面加 ! */
     var group: List<String>
         get() = prefs.getString("group", "")!!.split(",").filter { it.isNotBlank() }
@@ -97,6 +108,31 @@ object Hub {
         Shizuku.addRequestPermissionResultListener { _, _ -> ui.post { bind(); changed() } }
     }
 
+    /** 設定精靈做完了，之後直接看一般的設定頁 */
+    var setupDone: Boolean
+        get() = prefs.getBoolean("setupDone", false) || enabled
+        set(v) = prefs.edit().putBoolean("setupDone", v).apply()
+
+    private fun global(key: String): String? = runCatching { android.provider.Settings.Global.getString(app.contentResolver, key) }.getOrNull()
+    private fun flag(key: String): Boolean? = when (global(key)) { "1" -> true; "0" -> false; else -> null }
+
+    /**
+     * 舊版 Shizuku 移除後，它的背景服務要重開機才會停；沒重開就裝 Next，授權會一直失敗。
+     * 所以記下「哪一次開機時還裝著舊版」，跟現在比對。
+     */
+    private fun needReboot(): Boolean {
+        val boot = global("boot_count")?.toIntOrNull() ?: return false
+        if (shizukuVersion() != null && !isNext()) { prefs.edit().putInt("oldBoot", boot).apply(); return false }
+        return isNext() && prefs.getInt("oldBoot", -1) == boot
+    }
+
+    fun setup() = SetupState(
+        installed = shizukuVersion() != null, next = isNext(), needReboot = needReboot(),
+        running = running(), granted = granted(),
+        developer = flag("development_settings_enabled"), wireless = flag("adb_wifi_enabled"),
+        overlay = android.provider.Settings.canDrawOverlays(app), enabled = enabled
+    )
+
     const val SHIZUKU = "moe.shizuku.privileged.api"
     const val SHIZUKU_NEXT = "https://github.com/rushiranpise/Shizuku-Next/releases/latest"
 
@@ -147,7 +183,7 @@ object Hub {
     }
 
     /** 請在背景執行緒呼叫 */
-    fun tasks(): List<TaskInfo> = TaskParser.parse(remote?.exec("am stack list") ?: "")
+    fun tasks(): List<TaskInfo> = TaskParser.read(remote?.tasks() ?: "")
 
     fun toast(s: String) = ui.post { Toast.makeText(app, s, Toast.LENGTH_LONG).show() }
     fun dp(v: Int) = (v * app.resources.displayMetrics.density).toInt()

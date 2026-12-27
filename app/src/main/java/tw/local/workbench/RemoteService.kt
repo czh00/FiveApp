@@ -80,7 +80,32 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
 
     override fun touch(displayId: Int, e: MotionEvent) { recorder.lastTouch = SystemClock.uptimeMillis(); inject(displayId, e) }
 
-    private val recorder = PauseRecorder(::exec) { displays.isNotEmpty() }
+    private val recorder = PauseRecorder(::exec, ::states) { displays.isNotEmpty() }
+
+    override fun tasks(): String = TaskParser.write(taskList())
+
+    /**
+     * 直接問系統，不要每次都開一個 am 程序；工作台每 2 秒會問一次，累積起來很吃電。
+     * 系統版本不同、問不到時，才退回原本的指令。
+     */
+    private fun taskList(): List<TaskInfo> = runCatching {
+        val all = atms.javaClass.methods.first { it.name == "getAllRootTaskInfos" && it.parameterTypes.isEmpty() }.invoke(atms) as List<*>
+        val out = ArrayList<TaskInfo>()
+        for (r in all) {
+            val c = r!!.javaClass
+            val ids = c.getField("childTaskIds").get(r) as IntArray
+            val names = c.getField("childTaskNames").get(r) as Array<*>
+            val display = c.getField("displayId").getInt(r)
+            val visible = c.getField("visible").getBoolean(r)
+            val type = when (c.getMethod("getActivityType").invoke(r) as Int) { 0 -> "undefined"; 1 -> "standard"; 2 -> "home"; 3 -> "recents"; else -> "other" }
+            ids.forEachIndexed { i, id -> out += TaskInfo(id, (names.getOrNull(i) as? String ?: "unknown").substringBefore("/"), display, visible, type) }
+        }
+        out
+    }.getOrElse {
+        if (!warned) { warned = true; Log.w("Workbench", "tasks: ${it.cause ?: it}") }
+        TaskParser.parse(exec("am stack list"))
+    }
+    private var warned = false
     override fun report(): String = recorder.report()
 
     override fun key(displayId: Int, code: Int) {
@@ -135,7 +160,7 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     override fun focusDisplay(displayId: Int) {
         val m = atms.javaClass.methods.firstOrNull { it.name == "focusTopTask" && it.parameterTypes.size == 1 }
         if (m != null && runCatching { m.invoke(atms, displayId) }.isSuccess) return
-        TaskParser.parse(exec("am stack list")).firstOrNull { it.display == displayId }?.let { focus(it.id) }
+        taskList().firstOrNull { it.display == displayId }?.let { focus(it.id) }
     }
 
     // ── 小窗播放鍵、跨視窗貼上 ─────────────────
@@ -184,6 +209,17 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
         controllers().mapNotNull { c -> playing(c)?.let { c.packageName to it } }.groupBy({ it.first }, { it.second })
             .map { (p, v) -> p + "=" + if (v.any { it }) 1 else 0 }.joinToString(",")
     }.getOrElse { Log.w("Workbench", "media: ${it.cause ?: it}"); "" }
+
+    /** 每個 App 的播放狀態，給停止紀錄用 */
+    private fun states(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (c in controllers()) {
+            val s = c.playbackState?.state ?: continue
+            val name = when (s) { 3 -> "PLAYING"; 2 -> "PAUSED"; 6 -> "BUFFERING"; else -> s.toString() }
+            if (out[c.packageName] != "PLAYING") out[c.packageName] = name
+        }
+        return out
+    }
 
     override fun toggleMedia(pkg: String) {
         runCatching {

@@ -36,6 +36,34 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
         assertEquals(TaskInfo(30, "com.zui.launcher", 0, false, "home"), l[1])
     }
 
+    @Test fun setupWalksThrough() {
+        var s = SetupState(false, false, false, false, false, false, false, false, false)
+        assertEquals(Step.INSTALL, Setup.now(s))
+        s = s.copy(installed = true, next = true); assertEquals(Step.DEVELOPER, Setup.now(s))
+        s = s.copy(developer = true); assertEquals(Step.WIRELESS, Setup.now(s))
+        s = s.copy(wireless = true); assertEquals(Step.START, Setup.now(s))
+        s = s.copy(running = true); assertEquals(Step.GRANT, Setup.now(s))
+        s = s.copy(granted = true); assertEquals(Step.OVERLAY, Setup.now(s))
+        s = s.copy(overlay = true); assertEquals(Step.ENABLE, Setup.now(s))
+        s = s.copy(enabled = true); assertEquals(Step.DONE, Setup.now(s))
+        // 用電腦啟動的人沒開無線偵錯，也不該被擋住
+        assertEquals(Step.DONE, Setup.now(s.copy(developer = false, wireless = false)))
+        // 換過舊版還沒重開機
+        assertEquals(Step.REBOOT, Setup.now(s.copy(granted = false, needReboot = true)))
+        // 查不到狀況時，按過「我做好了」就往下
+        val u = SetupState(true, true, false, false, false, null, null, false, false)
+        assertEquals(Step.DEVELOPER, Setup.now(u))
+        assertEquals(Step.WIRELESS, Setup.now(u, setOf(Step.DEVELOPER)))
+        assertEquals(Step.START, Setup.now(u, setOf(Step.DEVELOPER, Step.WIRELESS)))
+        assertEquals((1..7).toList(), Setup.shown.map { Setup.number(it) })
+    }
+
+    @Test fun tasksRoundTrip() {
+        val l = listOf(TaskInfo(41, "com.android.chrome", 7, true, "standard"), TaskInfo(30, "a.b", 0, false, "home"))
+        assertEquals(l, TaskParser.read(TaskParser.write(l)))
+        assertEquals(emptyList<TaskInfo>(), TaskParser.read(""))
+    }
+
     @Test fun searchRanksByName() {
         val a = listOf("Google Play 遊戲" to "com.google.play.games", "寶寶巴士世界" to "com.sinyee.babybus",
             "LINE" to "jp.naver.line.android", "Online Shop" to "a.b", "YouTube" to "com.google.android.youtube")
@@ -77,8 +105,23 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
             val p = Plan(area, side, 16, 48, want, count)
             assertTrue("放得下 $count 個", p.slots.size >= count)
             val all = p.slots + p.main
-            all.forEach { assertTrue("$it 超出", it.l >= area.l && it.t >= area.t && it.r <= area.r && it.b <= area.b) }
+            if (p.maxScroll == 0) all.forEach { assertTrue("$it 超出", it.l >= area.l && it.t >= area.t && it.r <= area.r && it.b <= area.b) }
             for (i in all.indices) for (j in i + 1 until all.size) assertFalse(overlap(all[i], all[j]))
+        }
+        // 小窗滿 4 個也能拉大；放不下的用滑的，滑到底看得到最後一個
+        for (side in listOf(true, false)) {
+            val a = Plan(area, side, 16, 48, 0.4f, 4)
+            assertEquals(0.4f, a.scale, 0.001f)
+            assertTrue(a.maxScroll > 0)
+            val z = Plan(area, side, 16, 48, 0.4f, 4, 99999f)
+            assertEquals(a.maxScroll.toFloat(), z.scroll, 0f)
+            assertEquals(if (side) area.b - 16f else area.r - 16f, (if (side) z.slots[3].b else z.slots[3].r).toFloat(), 2f)
+            assertTrue(if (side) a.slots[0].t >= area.t else a.slots[0].l >= area.l)
+        }
+        // 從預設大小慢慢拉大，小窗不會忽然變小
+        for (c in 1..4) {
+            var last = 0f
+            for (w in 12..50) { val s = Plan(area, true, 16, 48, w / 100f, c).scale; assertTrue("$c 個 $w", s >= last - 0.0001f); last = s }
         }
         // 平常不管幾個小窗，沒滿就一定留著「＋」
         for (c in 0..3) assertTrue(Plan(area, true, 16, 48, Plan.DEFAULT, c).slots.size > c)
