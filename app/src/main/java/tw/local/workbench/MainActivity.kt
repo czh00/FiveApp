@@ -152,7 +152,7 @@ class MainActivity : Activity() {
             }
             Step.WIRELESS -> {
                 title("打開「無線偵錯」")
-                list("先確定平板連著 Wi-Fi", "按下面的按鈕，把「USB 偵錯」和「無線偵錯」都打開", "跳出「允許在這個網路上使用無線偵錯嗎？」就勾選「一律允許」，再按「允許」")
+                list("先確定平板連著 Wi-Fi", "按下面的按鈕，往下找「無線偵錯」，把它打開", "跳出「允許在這個網路上使用無線偵錯嗎？」就勾選「一律允許」，再按「允許」")
                 act("打開「開發人員選項」") { go(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
                 manual()
             }

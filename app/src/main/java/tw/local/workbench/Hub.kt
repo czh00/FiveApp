@@ -24,8 +24,6 @@ object Hub {
     val io = Executors.newSingleThreadExecutor()
     /** 讀圖示這類慢慢來的事，不擋畫面也不擋 io */
     val load = Executors.newSingleThreadExecutor()
-    /** 給系統回報結果用，不佔主執行緒 */
-    val back by lazy { Handler(android.os.HandlerThread("back").apply { start() }.looper) }
     @Volatile var remote: IRemote? = null
     private var binding = false
     val listeners = mutableSetOf<() -> Unit>()

@@ -223,8 +223,7 @@ class WorkbenchActivity : Activity() {
         plus.animate().alpha(0f).duration = 150
         bar.animate().alpha(0f).duration = 150
         cornerMark.animate().alpha(0f).duration = 150
-        // 看不到的小窗就不要再畫了，把力氣留給退出
-        panes.filter { it !== keep }.forEach { p -> p.view.animate().alpha(0f).setDuration(150).withEndAction { p.view.visibility = View.GONE }.start() }
+        panes.filter { it !== keep }.forEach { it.view.animate().alpha(0f).setDuration(150).start() }
         if (v != null) {
             val s = root.width.toFloat() / plan!!.main.w
             v.animate().x(0f).y(0f).scaleX(s).scaleY(root.height.toFloat() / plan!!.main.h)
@@ -235,12 +234,8 @@ class WorkbenchActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) setTranslucent(true)
         Hub.ui.postDelayed({
             // App 搬回平板時會閃過別的畫面，先用同一張畫面蓋住，搬好再淡出
+            val cover = cover(keep)
             Hub.io.execute {
-                val bmp = if (keep != null) snap() else null
-                var cover: View? = null
-                val ready = java.util.concurrent.CountDownLatch(1)
-                Hub.ui.post { cover = cover(bmp); rest(cover); ready.countDown() }
-                ready.await(1, java.util.concurrent.TimeUnit.SECONDS)
                 val r = Hub.remote
                 val task = keep?.let { k -> Hub.tasks().firstOrNull { it.display == k.display }?.id }
                 all.forEach { it.closed = true }
@@ -255,41 +250,17 @@ class WorkbenchActivity : Activity() {
                     panes.clear()
                     finish()
                     @Suppress("DEPRECATION") overridePendingTransition(0, 0)
-                    cover?.let { c ->
-                        c.animate().alpha(0f).setStartDelay(250).setDuration(180)
-                            .withEndAction { runCatching { overlayWm.removeViewImmediate(c) } }.start()
-                    }
+                    cover?.animate()?.alpha(0f)?.setStartDelay(250)?.setDuration(180)
+                        ?.withEndAction { runCatching { overlayWm.removeViewImmediate(cover) } }?.start()
                 }
             }
         }, 220)
     }
 
-    /**
-     * 蓋好之後就讓下面的工作台停止重畫。影片還在播的話，它會一直重畫看不到的東西，
-     * 平板很忙時主執行緒要排隊等繪圖執行緒，等太久就變成「沒有回應」。
-     */
-    private fun rest(cover: View?) {
-        val stop = { panes.forEach { it.view.visibility = View.GONE } }
-        // 等蓋住的那張真的畫出來再停，不然會閃一下
-        if (cover == null) stop() else cover.postOnAnimation { cover.postOnAnimation { stop() } }
-    }
-
     private val overlayWm get() = Hub.app.getSystemService(WindowManager::class.java)
 
-    /**
-     * 拍下現在的畫面。平板很忙時可能要等好幾秒，所以在背景等，而且最多等 0.7 秒；
-     * 以前在主執行緒上等，就是「沒有回應」的來源之一。拍不到就不蓋，頂多閃一下。
-     */
-    private fun snap(): Bitmap? = runCatching {
-        val b = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        val done = java.util.concurrent.CountDownLatch(1)
-        var ok = false
-        PixelCopy.request(window, b, { ok = it == PixelCopy.SUCCESS; done.countDown() }, Hub.back)
-        if (done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS) && ok) b else null
-    }.onFailure { Log.w("Workbench", "snap: $it") }.getOrNull()
-
-    private fun cover(bmp: Bitmap?): View? {
-        if (bmp == null) return null
+    private fun cover(p: Pane?): View? {
+        val bmp = p?.tex?.bitmap ?: return null
         val v = ImageView(Hub.app).apply { setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_XY }
         val lp = WindowManager.LayoutParams(
             -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -381,14 +352,6 @@ class WorkbenchActivity : Activity() {
     private fun start(p: Pane, st: SurfaceTexture, w: Int, h: Int) {
         val dpi = resources.displayMetrics.densityDpi
         val sf = Surface(st); p.surface = sf
-        // 主視窗先開，小窗一個一個接著開；全部同時開時平板會忙到連自己都卡住
-        val wait = panes.indexOf(p).coerceAtLeast(0) * 300L
-        Hub.ui.postDelayed({ if (!p.closed && !leaving) launch(p, sf, w, h, dpi) }, wait)
-    }
-
-    private fun launch(p: Pane, sf: Surface, w0: Int, h0: Int, dpi: Int) {
-        // 等的時候大小可能變了
-        val w = if (p.tex.width > 0) p.tex.width else w0; val h = if (p.tex.height > 0) p.tex.height else h0
         Hub.io.execute {
             if (p.closed) return@execute
             try {
