@@ -41,5 +41,5 @@ print('✅' if last<=1600 and first<0 else '❌','捲到底看得到最後一個
 k=max(s,key=lambda q:s[q][3]); ptap(k); time.sleep(4); print('✅' if list(lay())[0]==k else '❌','點捲出來的小窗能換位'); shot('r_swapped')
 sh('input -d 0 swipe 300 500 300 1400 400'); time.sleep(3); print(log('^scroll')[-1:]); k=[q for q in small()][1]; X,Y=mid(lay()[k]); sh(f'input -d 0 swipe {X} {Y} {X-300} {Y} 150'); time.sleep(4); print('✅' if k not in lay() else '❌','左滑還能移除',k); shot('r_removed')
 b=box('拖動調整大小'); g=mid(b); sh(f'input -d 0 tap {g[0]} {g[1]}; input -d 0 tap {g[0]} {g[1]}'); time.sleep(4); order('恢復'); print(log('^ratio')[-1:]); shot('r_reset')
-b=[v for v in lay().values() if len(v)==4 and v[2]>2000][0]; sh(f'input -d 0 swipe {b[2]-20} {b[3]-20} 2558 1598 200'); time.sleep(5); print('退出',log('^exit')[-1:],[l.strip()[:120] for l in sh('dumpsys window displays').splitlines() if 'mCurrentFocus' in l][:1]); tasks('退出後')
+b=[v for v in lay().values() if len(v)==4 and v[2]>2000][0]; sh(f'input -d 0 swipe {b[2]-20} {b[3]-20} 2558 1598 200'); shot('r_exit1'); shot('r_exit2'); time.sleep(5); shot('r_exit3'); print('拍畫面失敗',log('^snap')); print('退出',log('^exit')[-1:],[l.strip()[:120] for l in sh('dumpsys window displays').splitlines() if 'mCurrentFocus' in l][:1]); tasks('退出後')
 print('=== 錯誤',log(r'stall|tasks:|media:|bind')[:8])
