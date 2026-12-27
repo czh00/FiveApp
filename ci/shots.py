@@ -14,6 +14,13 @@ raw=shot; on=[False]
 def shot(n):
     if on[0]: clean()
     raw(n)
+def anr():
+    o=sh('dumpsys dropbox --print data_app_anr'); i=o.find('tw.local.workbench')
+    if i<0: print('ANR 沒有'); return
+    print('ANR 標頭',o[i-200:i+700].replace('\n',' / ')[:900])
+    j=o.find('"main" prio',i); print('ANR 主執行緒'); print('\n'.join(o[j:].splitlines()[:45]))
+    for t in re.findall(r'"(RenderThread|pool-1-thread-1)" [^\n]*\n(?:[^\n]+\n){0,16}',o[i:])[:0]: print(t)
+    k=o.find('CPU usage',i); print('\n'.join(o[k:].splitlines()[:14]))
 def closebox(): sh('input -d 0 tap 100 1300'); time.sleep(2.5)
 for p in ('tw.local.player','tw.local.player2'): sh('pm uninstall '+p)
 print('剩下的測試 App',sh('pm list packages tw.local'))
@@ -40,7 +47,7 @@ demo=lambda *a:[sh('am broadcast -a com.android.systemui.demo '+k) for k in a]
 sh('settings put global sysui_demo_allowed 1')
 def clean(): demo('-e command enter','-e command clock -e hhmm '+sh('date +%H%M').strip(),'-e command notifications -e visible false','-e command battery -e level 100 -e plugged false','-e command network -e wifi show -e level 4 -e fully true','-e command network -e mobile hide'); time.sleep(2)
 on[0]=True; shot('b_full')
-x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(35); order('打開'); shot('c_open')
+x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(35); order('打開'); shot('c_open'); anr(); has('等候')
 ptap('bar'); time.sleep(2); shot('d_menu'); closebox()
 b=box('拖動調整大小')
 if b:
@@ -93,3 +100,4 @@ if m:
     for k in range(1,7): sh(f'input -d 0 motionevent MOVE {x+(tx-x)*k//6} {y+(ty-y)*k//6}')
     shot('m_drag'); sh(f'input -d 0 motionevent UP {tx} {ty}')
 print('=== 拍完')
+anr()
