@@ -1,6 +1,6 @@
 #!/bin/bash
 mkdir -p shots; A="adb shell"
-if [ "$EMU_RUN" = shots ]; then
+if [ "$EMU_RUN" = shots ] || [ "$EMU_RUN" = many ]; then
   $A su 0 setprop persist.sys.locale zh-Hant-TW; $A su 0 setprop ctl.restart zygote; sleep 45
   for i in $(seq 1 40); do [ "$($A getprop sys.boot_completed | tr -d '\r')" = 1 ] && $A pm path android >/dev/null 2>&1 && break; sleep 3; done; sleep 15
   $A getprop persist.sys.locale; $A input keyevent 82
