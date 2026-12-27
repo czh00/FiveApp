@@ -24,30 +24,8 @@ sh('settings put secure enabled_accessibility_services com.example.other/.Svc');
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); sh('input swipe 1280 400 1280 1400 300'); time.sleep(1)
 tap('設定裡也能滑'); time.sleep(4); shot('a_deep')
 print('◆ 角落',owner(),wb('deep|cornerService'),sh('settings get secure enabled_accessibility_services').strip())
-print('===== 6 設定、檔案裡的手勢')
-for p,n in ((S2,'設定'),(F,'檔案')):
-    L(p); time.sleep(6); print('◆',n,owner()); shot('6_'+n)
-    swin('從%s打開'%n); shot('6_open_'+n); tasks(n); sh('input -d 0 keyevent 3'); time.sleep(3)
-    subprocess.run(['adb','logcat','-c'])
-print('===== 4 調整大小')
-sh('run-as tw.local.workbench true')
 for p in (K,V,C): L(p); time.sleep(7)
-swin('打開'); print('◆ 目前',st(),'按鈕',play()); shot('4_before')
-def grip():
-    b=box('拖動調整大小'); return mid(b) if b else None
-def drag(to,shotname=None):
-    g=grip(); print('拖把',g)
-    if not g: return
-    if shotname:
-        sh(f'input -d 0 motionevent DOWN {g[0]} {g[1]}'); 
-        for i in range(1,9): sh(f'input -d 0 motionevent MOVE {g[0]+(to-g[0])*i//8} {g[1]}')
-        time.sleep(1); shot(shotname); sh(f'input -d 0 motionevent UP {to} {g[1]}')
-    else: sh(f'input -d 0 swipe {g[0]} {g[1]} {to} {g[1]} 600')
-    time.sleep(5); order('拖到 %d'%to); print(wb('ratio')[-1:])
-drag(900,'4_dragging'); shot('4_big')
-print('display 尺寸',re.findall(r'"workbench"[^\n]*?real (\d+ x \d+)',sh('dumpsys display'))[:4])
-drag(300); shot('4_small'); drag(560); 
-g=grip() or (0,0); sh(f'input -d 0 tap {g[0]} {g[1]}; input -d 0 tap {g[0]} {g[1]}'); time.sleep(4); order('點兩下恢復'); print(wb('ratio')[-1:])
+swin('打開')
 print('===== 5 小窗播放鍵、放大操作')
 print('◆ 前',st(),play())
 for w in ('暫停','播放'):
