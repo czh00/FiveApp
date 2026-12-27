@@ -10,7 +10,13 @@ def has(*t):
         if n:
             X,Y=mid(list(map(int,re.search(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"',n[-1]).groups()))); print('關掉',k); sh(f'input -d 0 tap {X} {Y}'); time.sleep(4); return True
     print('畫面文字',sorted(set(re.findall(r'(?:text|content-desc)="([^"]+)"',x)))[:30]); return False
-def menu(t): ptap('bar'); time.sleep(2); 
+raw=shot; on=[False]
+def shot(n):
+    if on[0]: clean()
+    raw(n)
+def closebox(): sh('input -d 0 tap 100 1300'); time.sleep(2.5)
+for p in ('tw.local.player','tw.local.player2'): sh('pm uninstall '+p)
+print('剩下的測試 App',sh('pm list packages tw.local'))
 def bar(t): ptap('bar'); time.sleep(2); tap(t); time.sleep(2.5)
 sh('settings put secure show_ime_with_hard_keyboard 1'); sh('settings put system screen_off_timeout 1800000'); sh('cmd alarm set-timezone Asia/Taipei')
 for i,n in enumerate(['王先生 客廳保養','林老闆 店面移機','陳小姐 新機安裝','張太太 臥室不冷','李先生 室外機異音','吳小姐 漏水檢查','黃先生 報價待回覆'],1):
@@ -26,34 +32,33 @@ def show(t):
 sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%C); time.sleep(9); show('raw_contacts')
 sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%K); time.sleep(8); show('raw_clock')
 sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%M); time.sleep(15); show('raw_maps0')
-sh("am start -a android.intent.action.VIEW -d 'geo:25.0478,121.5170?z=15' -p "+M); time.sleep(14); show('raw_maps')
+sh("am start -a android.intent.action.VIEW -d 'geo:25.0478,121.5170?z=15' -p "+M); time.sleep(14); has(*skip); sh('input swipe 600 1145 600 1580 300'); time.sleep(4); shot('raw_maps')
 sh(f"am start -a android.intent.action.VIEW -d '{SITE}aircon.html' -p "+W); time.sleep(16); show('raw_chrome')
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3); shot('a_settings')
-for p in (C,K,M): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(6)
-sh(f"am start -a android.intent.action.VIEW -d '{SITE}aircon.html' -p "+W); time.sleep(10)
+for p in (C,K,M,W): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(8)
 demo=lambda *a:[sh('am broadcast -a com.android.systemui.demo '+k) for k in a]
 sh('settings put global sysui_demo_allowed 1')
-def clean(): demo('-e command enter','-e command clock -e hhmm 1030','-e command notifications -e visible false','-e command battery -e level 100 -e plugged false','-e command network -e wifi show -e level 4 -e fully true','-e command network -e mobile hide'); time.sleep(2)
-clean(); shot('b_full')
-x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(16); order('打開'); shot('c_open')
-ptap('bar'); time.sleep(2); shot('d_menu'); sh('input -d 0 tap 60 1500'); time.sleep(2)
+def clean(): demo('-e command enter','-e command clock -e hhmm '+sh('date +%H%M').strip(),'-e command notifications -e visible false','-e command battery -e level 100 -e plugged false','-e command network -e wifi show -e level 4 -e fully true','-e command network -e mobile hide'); time.sleep(2)
+on[0]=True; shot('b_full')
+x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(35); order('打開'); shot('c_open')
+ptap('bar'); time.sleep(2); shot('d_menu'); closebox()
 bar('工作組'); tap('＋ 把目前這組存起來'); time.sleep(3); tap('儲存'); time.sleep(3)
 ptap(M); time.sleep(8); order('換到地圖'); shot('e_swap')
-ptap('plus'); time.sleep(5); shot('f_picker'); sh('input -d 0 tap 1280 257'); time.sleep(4); sh('input keyboard -d 0 text go'); time.sleep(3); shot('f_search')
-sh('input -d 0 tap 20 1580'); time.sleep(1); sh('input keyevent 4'); time.sleep(3); shot('f_after')
+ptap('plus'); time.sleep(5); shot('f_picker'); closebox(); shot('f_after')
 b=lay().get(C)
 if b and b[0]<100: X,Y=mid(b); sh(f'input -d 0 swipe {X} {Y} {X-300} {Y} 150'); time.sleep(4)
 order('移除聯絡人')
 bar('工作組'); tap('＋ 把目前這組存起來'); time.sleep(3); tap('儲存'); time.sleep(3)
 print(su('cat /data/data/tw.local.workbench/shared_prefs/workbench.xml'))
 sh('input -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench'); time.sleep(3)
-gs=[g.split('\t')[0] for g in re.search(r'name="groups">(.*?)</string>',su('cat /data/data/tw.local.workbench/shared_prefs/workbench.xml'),re.S).group(1).split('\n')] if 'name="groups"' in su('cat /data/data/tw.local.workbench/shared_prefs/workbench.xml') else []
-print('原本的名字',gs)
-for a,n in zip(gs,('報價組','跑現場')): su(f'sed -i "s/{a}/{n}/" /data/data/tw.local.workbench/shared_prefs/workbench.xml')
+PF='/data/data/tw.local.workbench/shared_prefs/workbench.xml'
+m=re.search(r'name="groups">(.*?)</string>',su('cat '+PF),re.S); body=m.group(1) if m else ''
+gs=[re.split(r'\t|&#9;',g)[0] for g in re.split(r'\n|&#10;',body) if g]; print('原本的名字',gs)
+for a,n in zip(gs,('報價組','跑現場')): su(f'sed -i "s/{a}/{n}/" '+PF)
+print(su('cat '+PF)[:600])
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5)
-for p in (C,K,M): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(5)
-sh(f"am start -a android.intent.action.VIEW -d '{SITE}aircon.html' -p "+W); time.sleep(8); clean()
-x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(16); order('再打開')
+for p in (C,K,M,W): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(7)
+x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(30); order('再打開')
 bar('工作組'); shot('g_groups')
 for k in (0,1):
     if k: bar('工作組')
@@ -62,6 +67,6 @@ for k in (0,1):
     for t in ('加到主畫面','新增至主畫面','新增到主畫面','加入主畫面','自動新增'):
         if has(t): break
     time.sleep(4)
-sh('input -d 0 keyevent 3'); time.sleep(5); shot('h_home'); tap('報價組'); time.sleep(14); shot('i_group')
+closebox(); sh('input -d 0 keyevent 3'); time.sleep(5); print(sorted(set(re.findall(r'(?:text|content-desc)="([^"]+)"',(sh('uiautomator dump --windows /sdcard/w.xml'),sh('cat /sdcard/w.xml'))[1])))[:40]); shot('h_home'); sh('input -d 0 swipe 1800 700 500 700 200'); time.sleep(3); shot('h_home2'); tap('報價組'); time.sleep(25); shot('i_group')
 bar('小窗改放上面'); time.sleep(4); shot('j_top')
 print('=== 拍完')
