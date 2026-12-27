@@ -3,6 +3,7 @@
 在任何 App 裡從右下角往內滑，目前的 App 就縮成主視窗，旁邊一排等比例縮小、會動的小窗，點一下就換位。免 Root，需要 [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next/releases/latest)（原版 Shizuku 也能用，但不會開機自動啟動）。
 
 - 下載：<https://github.com/steve19860004/tablet-workbench/releases/latest/download/TabletWorkbench.apk>
+- 圖文教學：<https://steve19860004.github.io/timeline-macrodroid-guide/workbench.html>
 - 目標機種：聯想 Legion Tab 8.8 吋第三代（TB321FU，ZUI 17.5／Android 16）
 
 | 動作 | 怎麼做 |
@@ -29,5 +30,9 @@
 - 2026-12-25　0.2.1：加入 App 時可以打字搜尋；「•••」選單多了「加入 App」；快速左滑移除更準。
 - 2026-12-25　0.2.0：整個重做。改用右下角內滑手勢、等比例即時小窗、換位動畫、＋加入、左滑移除、長按排序與固定、外滑退出。
 - 2026-12-25　0.1.0：測試版。
+
+## ☕ 支持開發・回報問題
+
+永久免費、不鎖功能。覺得好用歡迎[請我喝杯咖啡](https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=workbench)；遇到問題可以[回報 bug](https://github.com/steve19860004/tablet-workbench/issues/new?template=bug.yml)，也歡迎[提功能建議](https://github.com/steve19860004/tablet-workbench/issues/new?template=feature.yml)。
 
 本專案為獨立製作，與 vivo／iQOO、聯想無關。授權：GPLv3。

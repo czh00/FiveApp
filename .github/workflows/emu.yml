@@ -9,7 +9,7 @@ permissions:
 
 env:
   # commit 訊息有「拍照」時改拍介紹頁用的畫面
-  EMU_RUN: ${{ contains(github.event.head_commit.message, '拍照') && 'shots' || 'test' }}
+  EMU_RUN: ${{ contains(github.event.head_commit.message, '拍照') && 'shots' || contains(github.event.head_commit.message, '授權測試') && 'auth' || 'test' }}
   SHOT_W: ${{ contains(github.event.head_commit.message, '拍照') && '1600' || '1100' }}
 
 jobs:
@@ -65,7 +65,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          mkdir sn; gh release download -R rushiranpise/Shizuku-Next -p '*.apk' -D sn; ls -la sn
+          mkdir sn; gh release download -R RikkaApps/Shizuku -p '*.apk' -O ShizukuOld.apk; gh release download -R rushiranpise/Shizuku-Next -p '*.apk' -D sn; ls -la sn
           cp "$(ls sn/*.apk | grep -iE 'universal|x86_64' | head -1 || true)" Shizuku.apk || cp "$(ls -S sn/*.apk | head -1)" Shizuku.apk
           pip install -q pillow
       - uses: reactivecircus/android-emulator-runner@v2
