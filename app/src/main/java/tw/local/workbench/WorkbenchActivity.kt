@@ -124,14 +124,14 @@ class WorkbenchActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (leaving || isFinishing) return
-        Hub.showing = true
+        Hub.showing = true; Stall.watch(true)
         Hub.onCopied = { m -> showChip(m) }
         Hub.ui.removeCallbacks(poll); Hub.ui.postDelayed(poll, 2000)
         focusMain()
     }
 
     override fun onPause() {
-        super.onPause(); Hub.showing = false; Hub.ui.removeCallbacks(poll)
+        super.onPause(); Hub.showing = false; Stall.watch(false); Hub.ui.removeCallbacks(poll)
         Hub.onCopied = null; chip?.remove()
     }
 

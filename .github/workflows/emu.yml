@@ -9,7 +9,7 @@ permissions:
 
 env:
   # commit 訊息有「拍照」時改拍介紹頁用的畫面
-  EMU_RUN: ${{ contains(github.event.head_commit.message, '連續開關') && 'many' || contains(github.event.head_commit.message, '拍照') && 'shots' || contains(github.event.head_commit.message, '授權測試') && 'auth' || contains(github.event.head_commit.message, '新功能') && 'new' || 'test' }}
+  EMU_RUN: ${{ contains(github.event.head_commit.message, '效能') && 'perf' || contains(github.event.head_commit.message, '連續開關') && 'many' || contains(github.event.head_commit.message, '拍照') && 'shots' || contains(github.event.head_commit.message, '授權測試') && 'auth' || contains(github.event.head_commit.message, '新功能') && 'new' || 'test' }}
   SHOT_W: ${{ (contains(github.event.head_commit.message, '拍照') || contains(github.event.head_commit.message, '連續開關')) && '1600' || '1100' }}
 
 jobs:
