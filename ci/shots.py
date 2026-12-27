@@ -34,7 +34,7 @@ sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%K); time.sleep(8); show(
 sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%M); time.sleep(15); show('raw_maps0')
 sh("am start -a android.intent.action.VIEW -d 'geo:25.0478,121.5170?z=15' -p "+M); time.sleep(14); has(*skip); sh('input swipe 600 1145 600 1580 300'); time.sleep(4); shot('raw_maps')
 sh(f"am start -a android.intent.action.VIEW -d '{SITE}aircon.html' -p "+W); time.sleep(16); show('raw_chrome')
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3); shot('a_settings')
+sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(3); tap('設定裡也能滑'); time.sleep(3); shot('a_settings')
 for p in (C,K,M,W): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(8)
 demo=lambda *a:[sh('am broadcast -a com.android.systemui.demo '+k) for k in a]
 sh('settings put global sysui_demo_allowed 1')
@@ -42,6 +42,15 @@ def clean(): demo('-e command enter','-e command clock -e hhmm '+sh('date +%H%M'
 on[0]=True; shot('b_full')
 x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(35); order('打開'); shot('c_open')
 ptap('bar'); time.sleep(2); shot('d_menu'); closebox()
+b=box('拖動調整大小')
+if b:
+    gx,gy=mid(b); sh(f'input -d 0 motionevent DOWN {gx} {gy}')
+    for k in range(1,9): sh(f'input -d 0 motionevent MOVE {gx+190*k//8} {gy}')
+    time.sleep(2); shot('k_resize'); sh(f'input -d 0 motionevent UP {gx+190} {gy}'); time.sleep(6); shot('k_resized')
+    b=box('拖動調整大小'); gx,gy=mid(b); sh(f'input -d 0 tap {gx} {gy}; input -d 0 tap {gx} {gy}'); time.sleep(5)
+cc=lay().get(C)
+if cc:
+    X,Y=mid(cc); sh(f'input -d 0 swipe {X} {Y} {X} {Y} 900'); time.sleep(3); shot('l_small_menu'); tap('放大操作（不換位）'); time.sleep(4); shot('l_peek'); sh('input -d 0 tap 60 1500'); time.sleep(3)
 bar('工作組'); tap('＋ 把目前這組存起來'); time.sleep(3); tap('儲存'); time.sleep(3)
 ptap(M); time.sleep(8); order('換到地圖'); shot('e_swap')
 ptap('plus'); time.sleep(5); shot('f_picker'); closebox(); shot('f_after')
@@ -54,7 +63,8 @@ sh('input -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench
 PF='/data/data/tw.local.workbench/shared_prefs/workbench.xml'
 m=re.search(r'name="groups">(.*?)</string>',su('cat '+PF),re.S); body=m.group(1) if m else ''
 gs=[re.split(r'\t|&#9;',g)[0] for g in re.split(r'\n|&#10;',body) if g]; print('原本的名字',gs)
-for a,n in zip(gs,('報價組','跑現場')): su(f'sed -i "s/{a}/{n}/" '+PF)
+sc=''.join(f'sed -i "s/{a}/{n}/" {PF}\n' for a,n in zip(gs,('報價組','跑現場')))
+open('ren.sh','w').write(sc); subprocess.run(['adb','push','ren.sh','/data/local/tmp/ren.sh'],capture_output=True); print('改名',subprocess.run(['adb','shell','su','0','sh','/data/local/tmp/ren.sh'],capture_output=True,text=True))
 print(su('cat '+PF)[:600])
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5)
 for p in (C,K,M,W): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(7)
@@ -69,4 +79,17 @@ for k in (0,1):
     time.sleep(4)
 closebox(); sh('input -d 0 keyevent 3'); time.sleep(5); print(sorted(set(re.findall(r'(?:text|content-desc)="([^"]+)"',(sh('uiautomator dump --windows /sdcard/w.xml'),sh('cat /sdcard/w.xml'))[1])))[:40]); shot('h_home'); sh('input -d 0 swipe 1800 700 500 700 200'); time.sleep(3); shot('h_home2'); tap('報價組'); time.sleep(25); shot('i_group')
 bar('小窗改放上面'); time.sleep(4); shot('j_top')
+bar('小窗改放左邊'); time.sleep(4)
+# 複製聯絡人搜尋的字，拍黃色標籤
+cc=lay().get(C)
+if cc and cc[0]<100: ptap(C); time.sleep(6)
+m0=lay().get(C) or [485,100,2544,1520]
+sh('settings put secure show_ime_with_hard_keyboard 0'); sh(f'input -d 0 tap {m0[0]+600} {m0[1]+60}'); time.sleep(4); sh('input keyboard text 0912'); time.sleep(3)
+sh('input keyboard keycombination 113 29'); time.sleep(1); sh('input keyboard keycombination 113 31'); time.sleep(1.5); shot('m_chip')
+o=subprocess.run(['adb','logcat','-d','-s','Workbench:I'],capture_output=True,text=True).stdout; m=re.findall(r'chipAt (\d+),(\d+)',o)
+if m:
+    x,y=map(int,m[-1]); s2=[v for q,v in lay().items() if q not in ('plus','bar') and v[0]<100][0]; tx,ty=s2[2]-120,mid(s2)[1]
+    sh('input keyboard keycombination 113 31'); time.sleep(1.5); sh(f'input -d 0 motionevent DOWN {x} {y}')
+    for k in range(1,7): sh(f'input -d 0 motionevent MOVE {x+(tx-x)*k//6} {y+(ty-y)*k//6}')
+    shot('m_drag'); sh(f'input -d 0 motionevent UP {tx} {ty}')
 print('=== 拍完')
