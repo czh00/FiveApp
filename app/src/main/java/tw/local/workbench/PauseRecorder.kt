@@ -9,7 +9,7 @@ import java.util.Locale
  * 影片自己停掉時，記下前後發生什麼事，才查得出是螢幕休眠、聲音被別的 App 搶走，還是系統把 App 停掉。
  * 只在工作台開著時記錄，只留在記憶體裡，使用者按「複製」才會拿出來。
  */
-class PauseRecorder(private val exec: (String) -> String, private val states: () -> Map<String, String>, private val active: () -> Boolean) {
+class PauseRecorder(private val exec: (String) -> String, private val active: () -> Boolean) {
     @Volatile var lastTouch = 0L
     @Volatile private var running = false
     private val out = ArrayDeque<String>()
@@ -28,7 +28,7 @@ class PauseRecorder(private val exec: (String) -> String, private val states: ()
     }
 
     private fun tick() {
-        val now = runCatching { states() }.getOrElse { MediaParser.parse(exec("dumpsys media_session")) }
+        val now = MediaParser.parse(exec("dumpsys media_session"))
         val before = last
         last = now
         val stopped = before.filter { (p, s) -> s == "PLAYING" && now[p] != "PLAYING" && now[p] != "BUFFERING" }.keys

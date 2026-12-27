@@ -40,8 +40,6 @@ class WorkbenchActivity : Activity() {
     private lateinit var cornerMark: View
     private lateinit var grip: Grip
     private var plan: Plan? = null
-    /** 小窗拉大到一排放不下時，已經滑了多少 */
-    private var scroll = 0f
     private var picker: View? = null
     private var glass: Glass? = null
     private var leaving = false
@@ -57,7 +55,6 @@ class WorkbenchActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        calm()
         root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF26323B.toInt(), 0xFF11171C.toInt())
@@ -101,14 +98,6 @@ class WorkbenchActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) root.postDelayed({ if (!leaving) setTranslucent(false) }, 600)
     }
 
-    /** 省電：同時有好幾個 App 在畫，螢幕跑 120、144Hz 會很吃電又發熱，所以工作台開著時先降到 60Hz。 */
-    private fun calm() {
-        window.attributes = window.attributes.apply { preferredRefreshRate = if (Hub.saver) 60f else 0f }
-        Log.i("Workbench", "refresh ${window.attributes.preferredRefreshRate}")
-    }
-
-    private val fast get() = Hub.fastScreen()
-
     @Deprecated("Android 12 以下用")
     override fun onBackPressed() = back()
 
@@ -135,14 +124,14 @@ class WorkbenchActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (leaving || isFinishing) return
-        Hub.showing = true; Stall.watch(true)
+        Hub.showing = true
         Hub.onCopied = { m -> showChip(m) }
         Hub.ui.removeCallbacks(poll); Hub.ui.postDelayed(poll, 2000)
         focusMain()
     }
 
     override fun onPause() {
-        super.onPause(); Hub.showing = false; Stall.watch(false); Hub.ui.removeCallbacks(poll)
+        super.onPause(); Hub.showing = false; Hub.ui.removeCallbacks(poll)
         Hub.onCopied = null; chip?.remove()
     }
 
@@ -192,15 +181,12 @@ class WorkbenchActivity : Activity() {
             val list = if (saved.isNotEmpty()) saved else Hub.tasks()
                 .filter { it.display == 0 && it.type == "standard" && it.pkg != packageName && it.pkg != "com.android.settings" }
                 .map { it.pkg }.distinct().filter { it != pkg }.take(3)
-            val open = list.filter { it.removePrefix("!") != pkg && packageManager.getLaunchIntentForPackage(it.removePrefix("!")) != null }
-                .take(Plan.MAX_SMALL)
             Hub.ui.post {
                 if (isFinishing) return@post
-                // 全部放好再一起排，不要每加一個就重排一次
-                switching = true
-                open.forEach { add(it.removePrefix("!"), -1, it.startsWith("!"), false) }
-                switching = false
-                if (open.isNotEmpty()) relayout(true)
+                list.filter { it.removePrefix("!") != pkg }.take(Plan.MAX_SMALL).forEach {
+                    val p = it.removePrefix("!")
+                    if (packageManager.getLaunchIntentForPackage(p) != null) add(p, -1, it.startsWith("!"), false)
+                }
                 if (panes.isEmpty()) showPicker()
             }
         }
@@ -223,8 +209,7 @@ class WorkbenchActivity : Activity() {
         plus.animate().alpha(0f).duration = 150
         bar.animate().alpha(0f).duration = 150
         cornerMark.animate().alpha(0f).duration = 150
-        // 看不到的小窗就不要再畫了，把力氣留給退出
-        panes.filter { it !== keep }.forEach { p -> p.view.animate().alpha(0f).setDuration(150).withEndAction { p.view.visibility = View.GONE }.start() }
+        panes.filter { it !== keep }.forEach { it.view.animate().alpha(0f).setDuration(150).start() }
         if (v != null) {
             val s = root.width.toFloat() / plan!!.main.w
             v.animate().x(0f).y(0f).scaleX(s).scaleY(root.height.toFloat() / plan!!.main.h)
@@ -235,12 +220,8 @@ class WorkbenchActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) setTranslucent(true)
         Hub.ui.postDelayed({
             // App 搬回平板時會閃過別的畫面，先用同一張畫面蓋住，搬好再淡出
+            val cover = cover(keep)
             Hub.io.execute {
-                val bmp = if (keep != null) snap() else null
-                var cover: View? = null
-                val ready = java.util.concurrent.CountDownLatch(1)
-                Hub.ui.post { cover = cover(bmp); rest(cover); ready.countDown() }
-                ready.await(1, java.util.concurrent.TimeUnit.SECONDS)
                 val r = Hub.remote
                 val task = keep?.let { k -> Hub.tasks().firstOrNull { it.display == k.display }?.id }
                 all.forEach { it.closed = true }
@@ -255,41 +236,17 @@ class WorkbenchActivity : Activity() {
                     panes.clear()
                     finish()
                     @Suppress("DEPRECATION") overridePendingTransition(0, 0)
-                    cover?.let { c ->
-                        c.animate().alpha(0f).setStartDelay(250).setDuration(180)
-                            .withEndAction { runCatching { overlayWm.removeViewImmediate(c) } }.start()
-                    }
+                    cover?.animate()?.alpha(0f)?.setStartDelay(250)?.setDuration(180)
+                        ?.withEndAction { runCatching { overlayWm.removeViewImmediate(cover) } }?.start()
                 }
             }
         }, 220)
     }
 
-    /**
-     * 蓋好之後就讓下面的工作台停止重畫。影片還在播的話，它會一直重畫看不到的東西，
-     * 平板很忙時主執行緒要排隊等繪圖執行緒，等太久就變成「沒有回應」。
-     */
-    private fun rest(cover: View?) {
-        val stop = { panes.forEach { it.view.visibility = View.GONE } }
-        // 等蓋住的那張真的畫出來再停，不然會閃一下
-        if (cover == null) stop() else cover.postOnAnimation { cover.postOnAnimation { stop() } }
-    }
-
     private val overlayWm get() = Hub.app.getSystemService(WindowManager::class.java)
 
-    /**
-     * 拍下現在的畫面。平板很忙時可能要等好幾秒，所以在背景等，而且最多等 0.7 秒；
-     * 以前在主執行緒上等，就是「沒有回應」的來源之一。拍不到就不蓋，頂多閃一下。
-     */
-    private fun snap(): Bitmap? = runCatching {
-        val b = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        val done = java.util.concurrent.CountDownLatch(1)
-        var ok = false
-        PixelCopy.request(window, b, { ok = it == PixelCopy.SUCCESS; done.countDown() }, Hub.back)
-        if (done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS) && ok) b else null
-    }.onFailure { Log.w("Workbench", "snap: $it") }.getOrNull()
-
-    private fun cover(bmp: Bitmap?): View? {
-        if (bmp == null) return null
+    private fun cover(p: Pane?): View? {
+        val bmp = p?.tex?.bitmap ?: return null
         val v = ImageView(Hub.app).apply { setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_XY }
         val lp = WindowManager.LayoutParams(
             -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -327,10 +284,7 @@ class WorkbenchActivity : Activity() {
             close(out)
         }
         val p = Pane(pkg, task, pinned)
-        Hub.load.execute {
-            val d = runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
-            Hub.ui.post { p.icon.setImageDrawable(d) }
-        }
+        p.icon.setImageDrawable(runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull())
         p.pin.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFBBF24.toInt()) }
         p.view.apply {
             setBackgroundColor(0xFF1C252C.toInt())
@@ -375,20 +329,12 @@ class WorkbenchActivity : Activity() {
             p.view.x = s.l - s.w.toFloat(); p.view.y = s.t.toFloat()
             p.view.scaleX = pl.scale; p.view.scaleY = pl.scale; p.view.alpha = 0f
         }
-        if (!switching) relayout(true)
+        relayout(true)
     }
 
     private fun start(p: Pane, st: SurfaceTexture, w: Int, h: Int) {
         val dpi = resources.displayMetrics.densityDpi
         val sf = Surface(st); p.surface = sf
-        // 主視窗先開，小窗一個一個接著開；全部同時開時平板會忙到連自己都卡住
-        val wait = panes.indexOf(p).coerceAtLeast(0) * 300L
-        Hub.ui.postDelayed({ if (!p.closed && !leaving) launch(p, sf, w, h, dpi) }, wait)
-    }
-
-    private fun launch(p: Pane, sf: Surface, w0: Int, h0: Int, dpi: Int) {
-        // 等的時候大小可能變了
-        val w = if (p.tex.width > 0) p.tex.width else w0; val h = if (p.tex.height > 0) p.tex.height else h0
         Hub.io.execute {
             if (p.closed) return@execute
             try {
@@ -429,7 +375,7 @@ class WorkbenchActivity : Activity() {
         if (plan?.side == true) a.translationXBy(-Hub.dp(120).toFloat()) else a.translationYBy(-Hub.dp(120).toFloat())
         a.withEndAction { root.removeView(p.view) }.start()
         val id = p.display
-        if (id > 0) { parked += id; Hub.io.execute { runCatching { Hub.remote?.park(id) }; runCatching { p.surface?.release() } } }
+        if (id > 0) { parked += id; Hub.io.execute { runCatching { Hub.remote?.park(id) } } }
         if (switching) return
         if (panes.isEmpty()) { if (!leaving) finish(); return }
         relayout(true)
@@ -485,8 +431,8 @@ class WorkbenchActivity : Activity() {
     private fun relayout(anim: Boolean) {
         if (root.width == 0 || leaving) return
         endPeek(false)
-        val pl = Plan(area(), Hub.side, Hub.dp(8), Hub.dp(26), Hub.ratio, panes.size - 1, scroll)
-        plan = pl; scroll = pl.scroll
+        val pl = Plan(area(), Hub.side, Hub.dp(8), Hub.dp(26), Hub.ratio, panes.size - 1)
+        plan = pl
         panes.forEachIndexed { i, p ->
             val s = if (i == 0) pl.main else pl.slots[i - 1]
             val k = if (i == 0) 1f else pl.scale
@@ -618,8 +564,6 @@ class WorkbenchActivity : Activity() {
 
     /** 小窗：點一下換到主位、往左（或往上）滑移除、長按拖動或叫出選單。 */
     private inner class SmallTouch(val p: Pane) : View.OnTouchListener {
-        /** 順著小窗那一排滑：小窗太大、一排放不下時用來捲動 */
-        private var pan = false; private var from = 0f; private var last = 0f; private var lastT = 0L; private var speed = 0f
         private var x0 = 0f; private var y0 = 0f; private var vx = 0f; private var vy = 0f
         private var drag = false; private var moved = false; private var swipe = false; private var down = false
         private val slop = ViewConfiguration.get(this@WorkbenchActivity).scaledTouchSlop
@@ -637,8 +581,6 @@ class WorkbenchActivity : Activity() {
             if (moved || hypot(dx, dy) <= slop) return
             moved = true; Hub.ui.removeCallbacks(long); p.play.visibility = View.GONE
             swipe = !drag && (if (pl.side) dx < 0 && abs(dx) > abs(dy) else dy < 0 && abs(dy) > abs(dx))
-            pan = !drag && !swipe && pl.maxScroll > 0 && (if (pl.side) abs(dy) > abs(dx) else abs(dx) > abs(dy))
-            if (pan) panes.forEach { it.play.visibility = View.GONE }
         }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
@@ -650,18 +592,11 @@ class WorkbenchActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     x0 = e.rawX; y0 = e.rawY; vx = v.x; vy = v.y
                     drag = false; moved = false; swipe = false; down = true
-                    pan = false; from = scroll; last = if (pl.side) e.rawY else e.rawX; lastT = e.eventTime; speed = 0f
                     Hub.ui.postDelayed(long, 380)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     track(pl, dx, dy)
                     if (drag) { v.x = vx + dx; v.y = vy + dy }
-                    else if (pan) {
-                        val at1 = if (pl.side) e.rawY else e.rawX
-                        val dt = (e.eventTime - lastT).coerceAtLeast(1)
-                        speed = speed * 0.4f + (last - at1) / dt * 0.6f; last = at1; lastT = e.eventTime
-                        slide(from - if (pl.side) dy else dx)
-                    }
                     else if (swipe) {
                         val d = if (pl.side) minOf(dx, 0f) else minOf(dy, 0f)
                         if (pl.side) v.x = vx + d else v.y = vy + d
@@ -673,13 +608,6 @@ class WorkbenchActivity : Activity() {
                     track(pl, dx, dy) // 滑很快時可能沒收到中間的移動，放開時再算一次
                     val up = e.actionMasked == MotionEvent.ACTION_UP
                     when {
-                        pan -> {
-                            // 放開後順著手指的速度再滑一小段
-                            val still = e.eventTime - lastT > 80
-                            scroll = (from - (if (pl.side) dy else dx) + if (still) 0f else speed * 180f)
-                            relayout(true)
-                            Log.i("Workbench", "scroll ${scroll.toInt()}/${plan?.maxScroll}")
-                        }
                         up && drag && !moved -> { relayout(true); smallMenu(p) }
                         up && drag -> {
                             if (pl.main.has(e.rawX, e.rawY)) makeMain(at) else {
@@ -826,7 +754,7 @@ class WorkbenchActivity : Activity() {
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (!hot) return true
                     val at = Plan.ratioAt(pl.area, pl.side, Hub.dp(8), Hub.dp(26), if (pl.side) e.rawX else e.rawY)
-                    val q = Plan(pl.area, pl.side, Hub.dp(8), Hub.dp(26), at, panes.size - 1, scroll)
+                    val q = Plan(pl.area, pl.side, Hub.dp(8), Hub.dp(26), at, panes.size - 1)
                     if (e.actionMasked == MotionEvent.ACTION_MOVE) preview(q)
                     else {
                         hot = false; invalidate()
@@ -841,18 +769,6 @@ class WorkbenchActivity : Activity() {
             Hub.ratio = r; relayout(true)
             Log.i("Workbench", "ratio $r")
         }
-    }
-
-    /** 捲動小窗那一排，手指還沒放開，所以不用動畫。 */
-    private fun slide(to: Float) {
-        val q = Plan(area(), Hub.side, Hub.dp(8), Hub.dp(26), Hub.ratio, panes.size - 1, to)
-        plan = q; scroll = q.scroll
-        panes.forEachIndexed { i, p ->
-            if (i == 0) return@forEachIndexed
-            p.view.animate().cancel()
-            p.view.x = q.slots[i - 1].l.toFloat(); p.view.y = q.slots[i - 1].t.toFloat()
-        }
-        q.slots.getOrNull(panes.size - 1)?.let { plus.x = it.l.toFloat(); plus.y = it.t.toFloat() }
     }
 
     /** 拖動時只縮放畫面，放開才真的改 App 的大小，不然 App 會一直重排。 */
@@ -982,7 +898,6 @@ class WorkbenchActivity : Activity() {
             "全螢幕" to { exit() },
             (if (Hub.side) "小窗改放上面" else "小窗改放左邊") to { Hub.side = !Hub.side; relayout(true) },
             ((if (Hub.together) "✓ " else "") + "可以同時播放") to { Hub.setTogether(!Hub.together) },
-            *(if (fast) arrayOf(((if (Hub.saver) "✓ " else "") + "省電（畫面 60Hz）") to { Hub.saver = !Hub.saver; calm() }) else emptyArray()),
             "移除這個視窗" to { panes.firstOrNull()?.let { close(it) } ?: Unit }
         ))
     }

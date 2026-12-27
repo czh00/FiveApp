@@ -11,8 +11,8 @@ android {
         applicationId = "tw.local.workbench"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.4.0"
     }
 
     signingConfigs {
