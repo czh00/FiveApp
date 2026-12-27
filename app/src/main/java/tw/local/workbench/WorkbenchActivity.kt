@@ -88,6 +88,8 @@ class WorkbenchActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         root.background.alpha = 0
         android.animation.ObjectAnimator.ofInt(root.background, "alpha", 0, 255).setDuration(200).start()
+        // 手勢服務被系統關掉時，打開工作台就順便放回來
+        if (Hub.enabled) runCatching { startForegroundService(Intent(this, TriggerService::class.java)) }
         root.post { relayout(false); whenReady(0) { enter(intent) } }
         if (Build.VERSION.SDK_INT >= 30) root.postDelayed({ if (!leaving) setTranslucent(false) }, 600)
     }
