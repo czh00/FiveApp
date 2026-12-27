@@ -38,6 +38,11 @@ jobs:
           fi
           if [ -n "$KS_B64" ]; then
             printf %s "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            # Windows 做出來的簽章檔不一定有寫別名，直接從檔案裡讀
+            if [ -n "$BUNDLE" ]; then
+              K_ALIAS=$(keytool -list -v -storetype PKCS12 -keystore "$RUNNER_TEMP/release.keystore" -storepass "$S_PASS" | sed -n 's/^Alias name: //p' | head -1)
+              [ -n "$K_ALIAS" ] || { echo "簽章檔裡找不到金鑰"; exit 1; }
+            fi
             { echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
               echo "SIGNING_STORE_PASSWORD=$S_PASS"; echo "SIGNING_KEY_ALIAS=$K_ALIAS"; echo "SIGNING_KEY_PASSWORD=$K_PASS"
               echo "SIGNED=正式簽章（之後可以直接覆蓋安裝）"; } >> "$GITHUB_ENV"
