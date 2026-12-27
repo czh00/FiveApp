@@ -8,7 +8,24 @@ permissions:
   contents: read
 
 jobs:
+  key:
+    # 用跟使用者電腦一樣的 Windows PowerShell 5.1 測簽章小工具（產生的是用完就丟的測試簽章）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $env:WB_TEST = '1'
+          $code = Get-Content tools/make-key.ps1 -Raw -Encoding UTF8
+          Invoke-Expression $code
+          Invoke-Expression $code
+          Copy-Item (Join-Path ([Environment]::GetFolderPath('MyDocuments')) '平板工作台簽章\SIGNING_BUNDLE.txt') bundle.txt
+          "size $((Get-Item bundle.txt).Length)"
+      - uses: actions/upload-artifact@v4
+        with: { name: testkey, path: bundle.txt, retention-days: 1 }
+
   emu:
+    needs: key
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -17,6 +34,16 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
+      - uses: actions/download-artifact@v4
+        with: { name: testkey }
+      - name: 用測試簽章走一次正式打包的步驟
+        run: |
+          export BUNDLE="$(cat bundle.txt)"
+          python3 - <<'P' > sign.sh
+          import yaml
+          print([x['run'] for x in yaml.safe_load(open('.github/workflows/build.yml'))['jobs']['build']['steps'] if '簽章' in x.get('name','')][0])
+          P
+          bash sign.sh
       - name: 編譯
         env: { CI_PLAYER: "1" }
         run: |
@@ -24,13 +51,14 @@ jobs:
           mkdir -p ci/player/src/main/res/raw
           ffmpeg -v error -f lavfi -i testsrc=s=640x360:r=24:d=60 -f lavfi -i sine=d=60 -pix_fmt yuv420p -c:v libx264 -preset ultrafast -c:a aac ci/player/src/main/res/raw/v.mp4
           gradle :app:testReleaseUnitTest :app:assembleRelease :player:assembleDebug --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app.apk; cp ci/player/build/outputs/apk/one/debug/*.apk player.apk; cp ci/player/build/outputs/apk/two/debug/*.apk player2.apk
+          cp app/build/outputs/apk/release/app-release.apk app.apk; "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs app.apk | head -2; cp ci/player/build/outputs/apk/one/debug/*.apk player.apk; cp ci/player/build/outputs/apk/two/debug/*.apk player2.apk
       - name: 開 KVM、下載 Shizuku
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          gh release download -R RikkaApps/Shizuku -p '*.apk' -O Shizuku.apk
+          mkdir sn; gh release download -R rushiranpise/Shizuku-Next -p '*.apk' -D sn; ls -la sn
+          cp "$(ls sn/*.apk | grep -iE 'universal|x86_64' | head -1 || true)" Shizuku.apk || cp "$(ls -S sn/*.apk | head -1)" Shizuku.apk
           pip install -q pillow
       - uses: reactivecircus/android-emulator-runner@v2
         with:

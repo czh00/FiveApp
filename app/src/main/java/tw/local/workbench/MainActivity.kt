@@ -77,15 +77,20 @@ class MainActivity : Activity() {
         val overlay = Settings.canDrawOverlays(this)
         val ready = overlay && Hub.granted()
 
-        card("Shizuku", when {
-            Hub.granted() -> "已連線"
+        card("Shizuku Next", when {
+            Hub.granted() -> "已連線（${Hub.shizukuVersion() ?: "版本不明"}）"
             Hub.running() -> "點一下授權"
-            else -> "還沒啟動。點一下打開 Shizuku，按「啟動」後再回來"
+            Hub.shizukuVersion() == null -> "還沒安裝。點一下去下載"
+            else -> "還沒啟動。點一下打開，按「啟動」後再回來"
         }, mark(Hub.granted()), if (Hub.granted()) null else { {
             if (Hub.running()) runCatching { Shizuku.requestPermission(1) }
-            else packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) }
-                ?: startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
+            else startActivity(Hub.shizukuIntent())
         } })
+        if (Hub.shizukuVersion() != null && !Hub.isNext())
+            card("換成 Shizuku Next", "可以開機自動啟動，不用每次重開機都按。要先移除目前的 Shizuku；其他用到它的 App 也要重新授權",
+                text("去下載", 16f, 0xFFFBBF24.toInt()).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0) }) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Hub.SHIZUKU_NEXT)))
+            }
         card("懸浮窗權限", if (overlay) "已開啟" else "用來偵測右下角的手勢", mark(overlay),
             if (overlay) null else { {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -121,6 +126,8 @@ class MainActivity : Activity() {
             "加 App" to "點 ＋",
             "移除" to "小窗往左滑",
             "排順序、固定" to "長按小窗，拖動或放開",
+            "工作組" to "點主視窗上面的 •••，選「工作組」，可以存起來、放到桌面",
+            "重開機後" to "到 Shizuku Next 的設定打開「開機時啟動」，手勢會自己回來",
             "回到全螢幕" to "從主視窗右下角往外滑"
         ).forEach { (a, b) ->
             val r = LinearLayout(this).apply { setPadding(0, Hub.dp(7), 0, Hub.dp(7)) }

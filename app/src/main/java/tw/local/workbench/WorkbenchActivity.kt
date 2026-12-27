@@ -44,7 +44,11 @@ class WorkbenchActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        if (Hub.remote == null) { Hub.toast("Shizuku 還沒連線"); finish(); return }
+        if (Hub.remote == null && !Hub.granted()) {
+            Hub.toast("Shizuku 還沒啟動，請先完成設定")
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish(); return
+        }
         window.setDecorFitsSystemWindows(false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -84,7 +88,7 @@ class WorkbenchActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         root.background.alpha = 0
         android.animation.ObjectAnimator.ofInt(root.background, "alpha", 0, 255).setDuration(200).start()
-        root.post { relayout(false); enter(intent) }
+        root.post { relayout(false); whenReady(0) { enter(intent) } }
         if (Build.VERSION.SDK_INT >= 30) root.postDelayed({ if (!leaving) setTranslucent(false) }, 600)
     }
 
@@ -98,7 +102,17 @@ class WorkbenchActivity : Activity() {
         root.postDelayed({ check() }, 500); root.postDelayed({ check() }, 1000)
     }
 
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); enter(i) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); if (Hub.remote != null) enter(i) }
+
+    /** 從桌面捷徑直接打開時，App 才剛啟動，要等 Shizuku 接上。 */
+    private fun whenReady(n: Int, f: () -> Unit) {
+        when {
+            isFinishing || isDestroyed -> {}
+            Hub.remote != null -> f()
+            n > 40 -> { Hub.toast("Shizuku 沒有回應，請再試一次"); finish() }
+            else -> { Hub.bind(); Hub.ui.postDelayed({ whenReady(n + 1, f) }, 200) }
+        }
+    }
 
     override fun onResume() {
         super.onResume()
@@ -136,7 +150,13 @@ class WorkbenchActivity : Activity() {
     private fun enter(i: Intent) {
         val task = i.getIntExtra("task", -1)
         val pkg = i.getStringExtra("pkg")
-        i.removeExtra("task"); i.removeExtra("pkg")
+        val group = i.getStringExtra("group")
+        i.removeExtra("task"); i.removeExtra("pkg"); i.removeExtra("group")
+        if (group != null) {
+            val g = Groups.find(group)
+            if (g != null) { load(g); return }
+            Hub.toast("找不到這個工作組")
+        }
         val first = panes.isEmpty()
         if (pkg != null) {
             val old = panes.indexOfFirst { it.pkg == pkg }
@@ -330,9 +350,32 @@ class WorkbenchActivity : Activity() {
         a.withEndAction { root.removeView(p.view) }.start()
         val id = p.display
         if (id > 0) { parked += id; Hub.io.execute { runCatching { Hub.remote?.park(id) } } }
+        if (switching) return
         if (panes.isEmpty()) { if (!leaving) finish(); return }
         relayout(true)
         if (wasMain) focusMain()
+    }
+
+    private var switching = false
+
+    /** 換成指定的工作組：已經開著的留著用，其他的收起來。 */
+    private fun load(g: Group) {
+        val want = g.apps.map { it.removePrefix("!") to it.startsWith("!") }
+            .filter { packageManager.getLaunchIntentForPackage(it.first) != null }
+            .distinctBy { it.first }.take(Plan.MAX_SMALL + 1)
+        if (want.isEmpty()) { Hub.toast("這組的 App 都已經移除了"); if (panes.isEmpty()) finish(); return }
+        switching = true
+        val names = want.map { it.first }
+        panes.toList().filter { it.pkg !in names }.forEach { close(it) }
+        want.forEach { (pkg, pin) ->
+            val old = panes.firstOrNull { it.pkg == pkg }
+            if (old != null) old.pinned = pin else add(pkg, -1, pin, false)
+        }
+        panes.sortBy { names.indexOf(it.pkg) }
+        switching = false
+        relayout(true); focusMain(); saveGroup()
+        if (want.size < g.apps.size) Hub.toast("有些 App 已經移除，只打開剩下的")
+        Log.i("Workbench", "group ${g.name}")
     }
 
     private fun makeMain(i: Int) {
@@ -575,11 +618,102 @@ class WorkbenchActivity : Activity() {
         if (panes.isEmpty()) return
         menu(pl.main.l + pl.main.w / 2 - Hub.dp(110), pl.main.t, listOf(
             "加入 App" to { showPicker() },
+            "工作組" to { root.post { showGroups() } },
             "全螢幕" to { exit() },
             (if (Hub.side) "小窗改放上面" else "小窗改放左邊") to { Hub.side = !Hub.side; relayout(true) },
             ((if (Hub.together) "✓ " else "") + "可以同時播放") to { Hub.setTogether(!Hub.together) },
             "移除這個視窗" to { panes.firstOrNull()?.let { close(it) } ?: Unit }
         ))
+    }
+
+    private fun cardBox() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; isClickable = true
+        background = GradientDrawable().apply { setColor(0xFF26323B.toInt()); cornerRadius = Hub.dp(20).toFloat() }
+        val q = Hub.dp(18); setPadding(q, q, q, q)
+    }
+
+    private fun label(s: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color); gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun showGroups() {
+        if (picker != null) return
+        val dim = FrameLayout(this).apply { tag = "menu"; setBackgroundColor(0x99000000.toInt()); setOnClickListener { closePicker() } }
+        val card = cardBox()
+        card.addView(label("工作組", 20f).apply { setPadding(Hub.dp(6), 0, 0, Hub.dp(8)) })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val all = Groups.all
+        if (all.isEmpty()) list.addView(label("還沒有存過。把常用的 App 排好，再按下面存起來，之後一按就全開。", 15f, 0xFFB6C2CA.toInt())
+            .apply { setPadding(Hub.dp(6), Hub.dp(6), Hub.dp(6), Hub.dp(12)) })
+        all.forEach { g ->
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(Hub.dp(14), Hub.dp(10), Hub.dp(6), Hub.dp(10))
+                background = GradientDrawable().apply { setColor(0x1FFFFFFF); cornerRadius = Hub.dp(14).toFloat() }
+                contentDescription = "打開 ${g.name}"
+                setOnClickListener { closePicker(); load(g) }
+            }
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(label(g.name, 17f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            val icons = LinearLayout(this).apply { setPadding(0, Hub.dp(6), 0, 0) }
+            g.apps.forEach { p ->
+                icons.addView(ImageView(this).apply {
+                    setImageDrawable(runCatching { packageManager.getApplicationIcon(p.removePrefix("!")) }.getOrNull())
+                }, LinearLayout.LayoutParams(Hub.dp(26), Hub.dp(26)).apply { marginEnd = Hub.dp(6) })
+            }
+            left.addView(icons)
+            row.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+            fun act(s: String, c: Int, f: (TextView) -> Unit) = row.addView(label(s, 14f, c).apply {
+                gravity = Gravity.CENTER; setPadding(Hub.dp(12), 0, Hub.dp(12), 0); setOnClickListener { f(this) }
+            }, LinearLayout.LayoutParams(-2, Hub.dp(48)))
+            act("放到桌面", 0xFF86EFAC.toInt()) { if (!Groups.pin(g)) Hub.toast("桌面不支援，請改成長按「平板工作台」的圖示來選") }
+            act("刪除", 0xFFFCA5A5.toInt()) { v ->
+                if (v.text == "刪除") v.text = "確定？" else { Groups.delete(g.name); closePicker(); root.postDelayed({ showGroups() }, 160) }
+            }
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Hub.dp(8) })
+        }
+        card.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, -2, 1f))
+        card.addView(label("＋ 把目前這組存起來", 16f, 0xFFFBBF24.toInt()).apply {
+            gravity = Gravity.CENTER; setOnClickListener { closePicker(); root.postDelayed({ nameGroup() }, 160) }
+        }, LinearLayout.LayoutParams(-1, Hub.dp(48)))
+        dim.addView(card, FrameLayout.LayoutParams(minOf(root.width * 8 / 10, Hub.dp(480)), -2, Gravity.CENTER).apply {
+            topMargin = Hub.dp(40); bottomMargin = Hub.dp(40)
+        })
+        openLayer(dim)
+    }
+
+    private fun nameGroup() {
+        if (picker != null || panes.isEmpty()) return
+        val dim = FrameLayout(this).apply { setBackgroundColor(0x99000000.toInt()); setOnClickListener { closePicker() } }
+        val card = cardBox()
+        card.addView(label("幫這組取個名字", 20f).apply { setPadding(Hub.dp(6), 0, 0, Hub.dp(12)) })
+        val box = EditText(this).apply {
+            setText(panes.take(2).joinToString("＋") { label(it.pkg) }.take(20)); textSize = 17f; setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { setColor(0x1FFFFFFF); cornerRadius = Hub.dp(24).toFloat() }
+            setPadding(Hub.dp(20), 0, Hub.dp(20), 0); isSingleLine = true; setSelectAllOnFocus(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        fun save() {
+            val n = GroupText.clean(box.text.toString())
+            if (n.isEmpty()) return Hub.toast("請先輸入名字").let {}
+            val again = Groups.find(n) != null
+            Groups.save(Group(n, panes.map { (if (it.pinned) "!" else "") + it.pkg }))
+            closePicker()
+            Hub.toast(if (again) "已更新「$n」" else "已存成「$n」")
+        }
+        box.setOnEditorActionListener { _, _, _ -> save(); true }
+        card.addView(box, LinearLayout.LayoutParams(-1, Hub.dp(48)))
+        val r = LinearLayout(this).apply { gravity = Gravity.END; setPadding(0, Hub.dp(10), 0, 0) }
+        r.addView(label("取消", 16f).apply { gravity = Gravity.CENTER; setOnClickListener { closePicker() } },
+            LinearLayout.LayoutParams(Hub.dp(80), Hub.dp(48)))
+        r.addView(label("儲存", 16f, 0xFFFBBF24.toInt()).apply { gravity = Gravity.CENTER; setOnClickListener { save() } },
+            LinearLayout.LayoutParams(Hub.dp(80), Hub.dp(48)))
+        card.addView(r)
+        // 放在上半部，鍵盤才不會蓋到
+        dim.addView(card, FrameLayout.LayoutParams(minOf(root.width * 8 / 10, Hub.dp(440)), -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            .apply { topMargin = root.height / 10 })
+        openLayer(dim)
     }
 
     private fun menu(x: Int, y: Int, items: List<Pair<String, () -> Unit>>) {

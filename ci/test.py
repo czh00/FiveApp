@@ -64,49 +64,37 @@ def pl(t):
     st=re.findall(r'state=PlaybackState \{state=(\w+)',(sh('dumpsys media_session').split('package='+V)+[''])[1][:900])[:1]
     w=re.findall(r'mWakefulness=\w+',sh('dumpsys power'))[:1]
     print('♪',t,st,w,'最後事件：',' '.join(o[-1].split()[1:2]+o[-1].split()[6:]) if o else '',flush=True)
-def ime_log(t0):
-    o=subprocess.run(['adb','logcat','-d','-T',t0],capture_output=True,text=True).stdout
-    for l in o.splitlines():
-        if re.search(r'ImeTracker|InputMethodManager|mImeWindow|ShowSoftInput|ime_|InsetsController.*ime',l) and not re.search('StatusIcon|Stylus|SystemServerTiming',l): print('      ',l[6:18],l[31:230])
-def kbtest(name,rng,verbose):
-    bad=0; late=0
-    for n in range(rng):
-        who=C if n%2==0 else D
-        t0=sh("date '+%m-%d %H:%M:%S.000'").strip()
-        ptap2(who); time.sleep(1.5 if n%4<2 else .4)
-        m=lay()[who]; sh(f'input -d 0 tap {m[0]+400} {m[1]+60}'); time.sleep(3); r=kb()
-        if not r[0]:
-            time.sleep(4); r2=kb(); bad+=1; late+=r2[0]
-            print('⌨✗',name,n,who.split('.')[-1],'晚點出現' if r2[0] else '一直沒出現',r[1],flush=True)
-            if verbose and bad<=3: ime_log(t0); shot('%s_%d'%(name,n))
-        elif verbose and n==5: print('⌨✓ 正常的樣子'); ime_log(t0)
-        if kb()[0]: swipe(3,800,500,800,150); time.sleep(1.5)
-    print('⌨ 結果',name,'沒出現',bad,'/',rng,'其中晚點出現',late,flush=True)
-def ptap2(k):
-    d=lay(); b=d.get(k)
-    if b and b[0]<100: x,y=mid(b); sh(f'input -d 0 tap {x} {y}')
 
-A='tw.local.player'; B='tw.local.player2'
-def st(t):
-    o=sh('dumpsys media_session'); r={}
-    for p in (A,B):
-        x=re.search(r'package='+re.escape(p)+r'\n.*?state=PlaybackState \{state=(\w+)',o,re.S); r[p[9:]]=x[1] if x else None
-    print('♪',t,r,'開關:',sh('settings get system multi_audio_focus_enabled').strip(),flush=True); return r
-def press(): m=lay(); b=m[next(iter(m))]; x,y=mid(b); sh(f'input -d 0 tap {x} {y}'); time.sleep(3)
-def menu(n): ptap('bar'); time.sleep(1.5); b=lay()['bar']; sh(f'input -d 0 tap {b[0]} {b[1]+26+50+100*n}'); time.sleep(2.5)
-sh(f'am start -n {A}/tw.local.player.P'); time.sleep(6); st('開工作台之前'); sh(f'am start -n {B}/tw.local.player.P'); time.sleep(6)
-x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(12); order('打開後'); st('打開後')
-ptap('bar'); time.sleep(1.5); shot('10_menu'); sh('input -d 0 tap 2300 1400'); time.sleep(1)
-press(); time.sleep(8); st('① 開關關著，點2播放：1 應該被停掉')
-menu(3); shot('11_on'); time.sleep(3); st('② 打開「可以同時播放」'); print(sh('dumpsys audio | grep -i "Multi Audio Focus enabled"').strip())
-press(); time.sleep(6); st('③ 點2播放'); ptap(A); time.sleep(2); press(); time.sleep(8); st('④ 換1按播放：都要在播'); ptap(B); time.sleep(2); press(); time.sleep(8); st('⑤ 換回2按播放：都要在播')
-time.sleep(20); st('⑥ 20 秒後'); ptap('bar'); time.sleep(1.5); shot('11b_menu'); sh('input -d 0 tap 2300 1400'); time.sleep(1)
-b=lay(); b=b[next(iter(b))]; swipe(b[2]-25,b[3]-25,b[2]+20,b[3]+60,120); time.sleep(6); st('⑦ 退出後'); shot('12_exit'); tasksz=tasks('退出後')
-sh(f'am force-stop {A}; am force-stop {B}'); 
-sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%C); time.sleep(8); x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(12); order('鍵盤測試前')
-if D not in lay():
-    ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(3); sh('input keyboard -d 0 text phone'); time.sleep(2); sh('input keyboard -d 0 keyevent 66'); time.sleep(6); order('加電話')
-sh(f'am force-stop {A}; am force-stop {B}'); time.sleep(5)
-kbtest('novideo',10,False)
-print(subprocess.run("adb logcat -d -s Player:I | cut -c7-200 | tail -60",shell=True,capture_output=True,text=True).stdout)
-sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); shot('20_main')
+def svc(t): print('◆',t,'手勢服務' ,'在跑' if 'TriggerService' in sh('dumpsys activity services tw.local.workbench') else '沒跑','| 通知:',re.findall(r'android\.text=String \(([^)]*)\)',''.join(x for x in sh('dumpsys notification --noredact').split('NotificationRecord(') if 'pkg=tw.local.workbench' in x[:200])),flush=True)
+def item(n): ptap('bar'); time.sleep(1.5); b=lay()['bar']; sh(f'input -d 0 tap {b[0]} {b[1]+26+50+100*n}'); time.sleep(2.5)
+def swin(t):
+    x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(12); order(t)
+svc('啟用後'); time.sleep(1); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); shot('01_main')
+for p in (K,D,C): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(9)
+swin('打開後'); shot('02_open')
+item(1); shot('03_groups_empty'); tap('＋ 把目前這組存起來'); time.sleep(3); shot('04_name')
+sh('input keyboard -d 0 text work1'); time.sleep(1); sh('input keyboard -d 0 keyevent 66'); time.sleep(3); shot('05_saved'); order('存 work1')
+# 換掉幾個 App，存成第二組
+for k in (K,): 
+    b=lay().get(k)
+    if b and b[0]<100: x,y=mid(b); sh(f'input -d 0 swipe {x} {y} {x-300} {y} 150'); time.sleep(3)
+ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(3); sh('input keyboard -d 0 text messages'); time.sleep(2); sh('input keyboard -d 0 keyevent 66'); time.sleep(7); order('換過 App')
+item(1); tap('＋ 把目前這組存起來'); time.sleep(3); sh('input keyboard -d 0 text play2'); time.sleep(1); tap('儲存'); time.sleep(3)
+item(1); shot('06_groups'); tap('打開 work1'); time.sleep(9); order('切到 work1'); shot('07_work1'); tasks('切到 work1')
+item(1); tap('打開 play2'); time.sleep(9); order('切到 play2')
+item(1); tap('放到桌面'); time.sleep(4); shot('08_pin')
+for t in ('Add to home screen','ADD TO HOME SCREEN','Add automatically'):
+    if t in sh('uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml'): tap(t); break
+time.sleep(4); sh('input keyboard -d 0 keyevent 3'); time.sleep(5); shot('09_home')
+tap('work1'); time.sleep(12); order('從桌面捷徑'); shot('10_shortcut')
+sh('input keyboard -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench'); time.sleep(4); print(subprocess.run(['adb','logcat','-c']))
+tap('work1'); time.sleep(16); order('App 沒開著時點捷徑'); shot('11_cold')
+item(1); tap('刪除'); time.sleep(1); tap('確定？'); time.sleep(3); shot('12_deleted'); sh('input -d 0 tap 60 60'); time.sleep(1)
+print('===== 重開機'); subprocess.run(['adb','reboot']); time.sleep(20); subprocess.run(['adb','wait-for-device'])
+for _ in range(60):
+    if sh('getprop sys.boot_completed').strip()=='1': break
+    time.sleep(3)
+time.sleep(25); sh('input keyevent 82'); sh('wm dismiss-keyguard'); svc('重開機，Shizuku 還沒啟動'); shot('13_boot')
+time.sleep(75); svc('再等 75 秒'); sh('cmd statusbar expand-notifications'); time.sleep(3); shot('14_notify'); sh('cmd statusbar collapse')
+print(subprocess.run(['bash','startsz.sh'],capture_output=True,text=True).stdout); time.sleep(8); svc('Shizuku 啟動後')
+sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%C); time.sleep(15); swin('重開機後滑進來'); shot('15_after_boot'); tasks('重開機後')

@@ -59,4 +59,15 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
 """)
         assertEquals(mapOf("com.google.android.youtube" to "PLAYING", "a.b" to "PAUSED"), m)
     }
+
+    @Test fun groupsRoundTrip() {
+        val a = listOf(Group("報價組", listOf("jp.naver.line.android", "!com.google.android.apps.maps")), Group("追劇", listOf("a.b")))
+        assertEquals(a, GroupText.read(GroupText.write(a)))
+        assertEquals(emptyList<Group>(), GroupText.read(""))
+        assertEquals("a b", GroupText.clean(" a\t\nb "))
+        val b = GroupText.put(a, Group("報價組", listOf("x.y")))
+        assertEquals(listOf("報價組", "追劇"), b.map { it.name })
+        assertEquals(listOf("x.y"), b[0].apps)
+        assertEquals(3, GroupText.put(a, Group("新", listOf("c.d"))).size)
+    }
 }

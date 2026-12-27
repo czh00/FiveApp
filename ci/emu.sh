@@ -4,8 +4,12 @@ adb install -r Shizuku.apk; adb install -r app.apk; adb install -r player.apk; a
 $A pm grant tw.local.workbench moe.shizuku.manager.permission.API_V23
 $A pm grant tw.local.workbench android.permission.POST_NOTIFICATIONS
 $A appops set tw.local.workbench SYSTEM_ALERT_WINDOW allow
-LIB=$($A pm path moe.shizuku.privileged.api | sed 's/package://; s#/base.apk##' | tr -d '\r')
-$A "$LIB/lib/x86_64/libshizuku.so"; sleep 4
+cat > startsz.sh <<'S'
+LIB=$(adb shell pm path moe.shizuku.privileged.api | head -1 | sed 's/package://; s#/base.apk##' | tr -d '\r')
+adb shell "$LIB/lib/x86_64/libshizuku.so" | tail -4; sleep 5
+S
+$A dumpsys package moe.shizuku.privileged.api | grep versionName
+bash startsz.sh
 adb logcat -G 8M; adb logcat -c
 python3 ci/test.py
 echo "=== LOGCAT"

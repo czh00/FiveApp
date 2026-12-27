@@ -65,6 +65,19 @@ object Hub {
         Shizuku.addRequestPermissionResultListener { _, _ -> ui.post { bind(); changed() } }
     }
 
+    const val SHIZUKU = "moe.shizuku.privileged.api"
+    const val SHIZUKU_NEXT = "https://github.com/rushiranpise/Shizuku-Next/releases/latest"
+
+    /** 目前裝的 Shizuku 版本；沒裝是 null。原版和 Next 的套件名稱相同，用版本名稱分辨。 */
+    fun shizukuVersion(): String? =
+        runCatching { app.packageManager.getPackageInfo(SHIZUKU, 0).versionName }.getOrNull()
+
+    fun isNext() = shizukuVersion()?.contains("next", true) == true
+
+    fun shizukuIntent(): android.content.Intent = app.packageManager.getLaunchIntentForPackage(SHIZUKU)
+        ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SHIZUKU_NEXT))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+
     fun changed() { listeners.toList().forEach { it() } }
 
     fun running() = runCatching { Shizuku.pingBinder() }.getOrDefault(false)

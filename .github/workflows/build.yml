@@ -24,21 +24,28 @@ jobs:
 
       - name: 解開簽章（有設 Secrets 才會用）
         env:
+          BUNDLE: ${{ secrets.SIGNING_BUNDLE }}
           KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          S_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          K_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          K_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
+          # SIGNING_BUNDLE = 別名:密碼:簽章檔的 base64（由 tools/make-key.ps1 產生）
+          if [ -n "$BUNDLE" ]; then
+            BUNDLE=$(printf %s "$BUNDLE" | tr -d ' \r\n')
+            K_ALIAS=${BUNDLE%%:*}; REST=${BUNDLE#*:}; S_PASS=${REST%%:*}; K_PASS=$S_PASS; KS_B64=${REST#*:}
+            echo "::add-mask::$S_PASS"
+          fi
           if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-            echo "SIGNED=正式簽章（之後可以直接覆蓋安裝）" >> "$GITHUB_ENV"
+            printf %s "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            { echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "SIGNING_STORE_PASSWORD=$S_PASS"; echo "SIGNING_KEY_ALIAS=$K_ALIAS"; echo "SIGNING_KEY_PASSWORD=$K_PASS"
+              echo "SIGNED=正式簽章（之後可以直接覆蓋安裝）"; } >> "$GITHUB_ENV"
           else
             echo "SIGNED=⚠️ 測試簽章：下一版要先移除舊版才能安裝" >> "$GITHUB_ENV"
           fi
 
       - name: 測試並編譯
-        env:
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
 
       - name: 整理檔名與版本
