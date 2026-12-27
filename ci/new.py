@@ -34,9 +34,19 @@ for w in ('暫停','播放'):
 b=lay().get(K); X,Y=mid(b)
 sh(f'input -d 0 swipe {X} {Y} {X} {Y} 900'); time.sleep(3); shot('5_menu'); tap('放大操作（不換位）'); time.sleep(4); shot('5_peek'); print(wb('peek '))
 m=re.search(r'=(-?\d+),(-?\d+),(\d+),(\d+)',(wb('peek ')+['=0,0,0,0'])[-1]); pb=list(map(int,m.groups()))
-# 時鐘左邊的分頁：點第四個（碼表）
-sh(f'input -d 0 tap {pb[0]+int((pb[2]-pb[0])*0.028)} {pb[1]+int((pb[3]-pb[1])*0.585)}'); time.sleep(3); shot('5_peek_tap'); order('放大操作中'); print(wb('peekTouch'))
-sh('input -d 0 tap 60 1500'); time.sleep(3); order('縮回去'); shot('5_after')
+def at(fx,fy): return pb[0]+int((pb[2]-pb[0])*fx),pb[1]+int((pb[3]-pb[1])*fy)
+def wins(X,Y):
+    o=sh('dumpsys input'); i=o.find('Windows:'); r=[]
+    for l in o[i:].splitlines()[:260]:
+        m=re.search(r"name='?([^',]+)'?.*?frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*?touchableRegion=(\S+)",l)
+        if m and int(m[2])<=X<int(m[4]) and int(m[3])<=Y<int(m[5]): r.append((m[1][-60:],m[6][:60],re.findall(r'inputConfig=[^,]*',l)[:1]))
+    return r[:12]
+X,Y=at(.037,.585); print('◆ 這個點上的視窗',wins(X,Y))
+for n,(fx,fy) in {'碼表':(.037,.585),'碼表再點':(.037,.585),'中間':(.5,.5),'計時器':(.037,.49)}.items():
+    X,Y=at(fx,fy); subprocess.run(['adb','logcat','-c']); sh(f'input -d 0 tap {X} {Y}'); time.sleep(2.5); print('◆ 點',n,X,Y,wb('peekTouch'))
+    o=subprocess.run(['adb','logcat','-d'],capture_output=True,text=True,errors='replace').stdout.splitlines(); print([l[19:200] for l in o if re.search('InputDispatcher|InputManager|TouchOcc|Dropp|untrusted',l)][:6])
+    shot('5_tap_'+n)
+sh('input -d 0 tap 60 1500'); time.sleep(3); shot('5_after')
 print('===== 7 跨視窗貼上')
 g=lay()
 if list(g)[0]!=C and g.get(C): ptap(C); time.sleep(5)
