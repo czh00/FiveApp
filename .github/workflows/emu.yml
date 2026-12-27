@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # commit 訊息有「拍照」時改拍介紹頁用的畫面
+  EMU_RUN: ${{ contains(github.event.head_commit.message, '拍照') && 'shots' || 'test' }}
+  SHOT_W: ${{ contains(github.event.head_commit.message, '拍照') && '1600' || '1100' }}
+
 jobs:
   key:
     # 用跟使用者電腦一樣的 Windows PowerShell 5.1 測簽章小工具（產生的是用完就丟的測試簽章）
