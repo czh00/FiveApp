@@ -16,9 +16,10 @@ jobs:
       - shell: powershell
         run: |
           $env:WB_TEST = '1'
-          $code = Get-Content tools/make-key.ps1 -Raw -Encoding UTF8
-          Invoke-Expression $code
-          Invoke-Expression $code
+          # 跟使用者貼的那一行一樣：從網路抓下來直接執行，跑兩次確認會沿用同一份
+          irm "https://raw.githubusercontent.com/steve19860004/tablet-workbench/$env:GITHUB_SHA/tools/make-key.ps1" | iex
+          irm "https://raw.githubusercontent.com/steve19860004/tablet-workbench/$env:GITHUB_SHA/tools/make-key.ps1" | iex
+          Get-ChildItem ([Environment]::GetFolderPath('MyDocuments')) -Recurse -File | ForEach-Object { $_.Name + ' ' + $_.Length }
           $f = @(Get-ChildItem ([Environment]::GetFolderPath('MyDocuments')) -Recurse -Filter SIGNING_BUNDLE.txt)
           if ($f.Count -ne 1) { throw "count $($f.Count)" }
           Copy-Item $f[0].FullName bundle.txt
