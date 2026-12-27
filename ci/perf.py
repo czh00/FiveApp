@@ -22,6 +22,8 @@ sh('settings put secure show_ime_with_hard_keyboard 0'); sh('settings put system
 sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(5); tap('啟用工作台'); time.sleep(2); tap('完成'); time.sleep(3)
 for p in (M,V,K,C): L(p); time.sleep(9)
 import threading
+def texts0():
+    sh('uiautomator dump --windows /sdcard/w.xml'); return re.findall(r'text="([^"]+)"',sh('cat /sdcard/w.xml'))
 seen=[]
 def spy():
     p=subprocess.Popen(['adb','logcat','-T','1','-s','Workbench:W'],stdout=subprocess.PIPE,text=True,errors='replace')
@@ -33,12 +35,14 @@ def spy():
             seen.append('\n'.join(r))
 threading.Thread(target=spy,daemon=True).start()
 # 故意讓模擬平板很忙，比較容易重現
-subprocess.Popen(['adb','shell','for i in 1 2 3 4 5; do yes > /dev/null & done; sleep 420; kill $(jobs -p)'],stdout=subprocess.DEVNULL)
+subprocess.Popen(['adb','shell','for i in 1 2; do yes > /dev/null & done; sleep 420; kill $(jobs -p)'],stdout=subprocess.DEVNULL)
 for i in range(20):
     x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(9 if i else 25)
     d=lay(); s=[k for k in d if '.' in k and d[k][0]<100]
     if s: ptap(s[i%len(s)]); time.sleep(4)
     print('第',i+1,'次',list(d),'卡住',len(log(r'Workbench: stall \d')),'ANR',len(log(r'ANR in')),sh('cat /proc/loadavg').split()[:1],flush=True)
+    o=texts0()
+    if 'Wait' in o: print('系統跳出沒有回應',[t for t in o if 'respond' in t]); tap('Wait'); time.sleep(3)
     b=[v for q,v in lay().items() if '.' in q and v[2]>2000]
     if b and i<19: sh(f'input -d 0 swipe {b[0][2]-20} {b[0][3]-20} 2558 1598 200'); time.sleep(4)
 sh('pkill yes'); time.sleep(5)

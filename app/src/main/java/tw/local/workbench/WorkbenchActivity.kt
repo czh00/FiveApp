@@ -381,6 +381,14 @@ class WorkbenchActivity : Activity() {
     private fun start(p: Pane, st: SurfaceTexture, w: Int, h: Int) {
         val dpi = resources.displayMetrics.densityDpi
         val sf = Surface(st); p.surface = sf
+        // 主視窗先開，小窗一個一個接著開；全部同時開時平板會忙到連自己都卡住
+        val wait = panes.indexOf(p).coerceAtLeast(0) * 300L
+        Hub.ui.postDelayed({ if (!p.closed && !leaving) launch(p, sf, w, h, dpi) }, wait)
+    }
+
+    private fun launch(p: Pane, sf: Surface, w0: Int, h0: Int, dpi: Int) {
+        // 等的時候大小可能變了
+        val w = if (p.tex.width > 0) p.tex.width else w0; val h = if (p.tex.height > 0) p.tex.height else h0
         Hub.io.execute {
             if (p.closed) return@execute
             try {

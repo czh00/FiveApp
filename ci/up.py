@@ -16,7 +16,7 @@ look('INSTALL','1install')
 ad('install','ShizukuOld.apk'); look('DEVELOPER','old'); ad('uninstall',N); ad('install','Shizuku.apk'); look('REBOOT','reboot')
 b=int(sh('settings get global boot_count').strip() or 1); sh(f'settings put global boot_count {b+1}')
 sh('settings put global development_settings_enabled 0'); look('DEVELOPER','2dev'); sh('settings put global development_settings_enabled 1')
-look('WIRELESS','3wifi'); sh('settings put global adb_wifi_enabled 1'); time.sleep(1); print('無線偵錯',sh('settings get global adb_wifi_enabled').strip()); tap('我做好了，下一步'); time.sleep(2); look('START','4start')
+look('WIRELESS','3wifi'); sh('settings put global adb_wifi_enabled 1'); time.sleep(1); print('無線偵錯',sh('settings get global adb_wifi_enabled').strip()); tap('Always allow on this network'); time.sleep(1); tap('Allow'); time.sleep(3); print('無線偵錯',sh('settings get global adb_wifi_enabled').strip()); look('START','4start')
 start(); look('GRANT','5grant'); tap('授權'); time.sleep(5); shot('w_5dialog'); t=texts()
 for n in ('Allow all the time','Always allow','一律允許','Allow always'):
     if n in t: tap(n); break
@@ -25,9 +25,10 @@ look('ENABLE','7enable'); tap('啟用工作台'); time.sleep(3); print(log('^set
 print('===== 4 個小窗')
 for p in (S2,V,K,C): sh('monkey -p %s -c android.intent.category.LAUNCHER 1'%p); time.sleep(8)
 x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(20); order('打開')
-for q in ('messages','maps'):
+for q in ('messages','maps','messages','maps'):
+    if len([k for k in lay() if '.' in k])>=5: break
     if 'plus' in lay():
-        ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(2); sh('input keyboard -d 0 text '+q); time.sleep(3); sh('input keyboard -d 0 keyevent 66'); time.sleep(9); order('加 '+q)
+        ptap('plus'); time.sleep(4); sh('input -d 0 tap 1280 257'); time.sleep(2); sh('input keyboard -d 0 text '+q); time.sleep(3); sh('input keyboard -d 0 keyevent 66'); time.sleep(9); order('加 '+q); sh('input -d 0 tap 60 1590'); time.sleep(3)
 shot('r_four'); print('螢幕',log('refresh'),log('tasks:'))
 def small(): return {k:v for k,v in lay().items() if '.' in k and v[0]<100}
 def drag(to):

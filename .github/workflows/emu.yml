@@ -34,6 +34,11 @@ jobs:
 
   emu:
     needs: key
+    strategy:
+      fail-fast: false
+      matrix:
+        # 卡住是偶發的，效能測試同時跑三台才比得出來
+        n: ${{ fromJSON(contains(github.event.head_commit.message, '效能') && '[1,2,3]' || '[1]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
