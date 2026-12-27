@@ -3,7 +3,10 @@ def sh(c): return subprocess.run(['adb','shell',c],capture_output=True,text=True
 def shot(n): open(f'shots/{n}.png','wb').write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True).stdout); print('##',n,flush=True)
 def box(name):
     for _ in range(3):
-        sh('uiautomator dump /sdcard/u.xml'); x=sh('cat /sdcard/u.xml')
+        sh('rm -f /sdcard/w.xml; uiautomator dump --windows /sdcard/w.xml'); x=sh('cat /sdcard/w.xml')
+        m=re.search(r'<display id="0".*?</display>',x,re.S)
+        if m: x=m.group(0)
+        else: sh('uiautomator dump /sdcard/u.xml'); x=sh('cat /sdcard/u.xml')
         ms=[n for n in re.findall(r'<node[^>]*>',x) if f'text="{name}"' in n or f'content-desc="{name}"' in n]
         if ms: return list(map(int,re.search(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"',ms[-1]).groups()))
         time.sleep(1)
@@ -11,7 +14,7 @@ def box(name):
 def mid(b): return (b[0]+b[2])//2,(b[1]+b[3])//2
 def tap(name):
     b=box(name)
-    if b: x,y=mid(b); print('tap',name,x,y); sh(f'input tap {x} {y}')
+    if b: x,y=mid(b); print('tap',name,x,y); sh(f'input -d 0 tap {x} {y}')
 def corner():
     o=sh('dumpsys window windows'); i=o.find('工作台角落}')
     m=re.search(r'frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',o[i:]) if i>=0 else None
@@ -66,7 +69,10 @@ def pl(t):
     print('♪',t,st,w,'最後事件：',' '.join(o[-1].split()[1:2]+o[-1].split()[6:]) if o else '',flush=True)
 
 def svc(t): print('◆',t,'手勢服務' ,'在跑' if 'TriggerService' in sh('dumpsys activity services tw.local.workbench') else '沒跑','| 通知:',re.findall(r'android\.text=String \(([^)]*)\)',''.join(x for x in sh('dumpsys notification --noredact').split('NotificationRecord(') if 'pkg=tw.local.workbench' in x[:200])),flush=True)
-def item(n): ptap('bar'); time.sleep(1.5); b=lay()['bar']; sh(f'input -d 0 tap {b[0]} {b[1]+26+50+100*n}'); time.sleep(2.5)
+def item(n):
+    b=lay().get('bar')
+    if not b: print('沒有主視窗選單'); return
+    ptap('bar'); time.sleep(1.5); sh(f'input -d 0 tap {b[0]} {b[1]+26+50+100*n}'); time.sleep(2.5)
 def swin(t):
     x,y=corner(); swipe(x,y,x-300,y-200); time.sleep(12); order(t)
 svc('啟用後'); time.sleep(1); sh('am start -n tw.local.workbench/.MainActivity'); time.sleep(3); shot('01_main')
@@ -84,7 +90,7 @@ item(1); shot('06_groups'); tap('打開 work1'); time.sleep(9); order('切到 wo
 item(1); tap('打開 play2'); time.sleep(9); order('切到 play2')
 item(1); tap('放到桌面'); time.sleep(4); shot('08_pin')
 for t in ('Add to home screen','ADD TO HOME SCREEN','Add automatically'):
-    if t in sh('uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml'): tap(t); break
+    if box(t): tap(t); break
 time.sleep(4); sh('input keyboard -d 0 keyevent 3'); time.sleep(5); shot('09_home')
 tap('work1'); time.sleep(12); order('從桌面捷徑'); shot('10_shortcut')
 sh('input keyboard -d 0 keyevent 3'); time.sleep(3); sh('am force-stop tw.local.workbench'); time.sleep(4); print(subprocess.run(['adb','logcat','-c']))
