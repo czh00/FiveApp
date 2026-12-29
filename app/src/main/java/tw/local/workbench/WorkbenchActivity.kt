@@ -79,6 +79,7 @@ class WorkbenchActivity : Activity() {
     private var scroll = 0f
     private var picker: View? = null
     private var leaving = false
+    private var suspended = false
     private var launchingCount = 0
     private val ease = PathInterpolator(0.2f, 0f, 0f, 1f)
 
@@ -266,6 +267,27 @@ class WorkbenchActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (leaving || isFinishing || !suspended) return
+        suspended = false
+        val list = panes.toList().filter { !it.closed && it.display > 0 }
+        if (list.isNotEmpty()) {
+            Hub.io.execute {
+                val r = Hub.remote ?: return@execute
+                list.forEach { p ->
+                    val sf = p.surface?.takeIf { it.isValid }
+                        ?: p.tex.surfaceTexture?.takeIf { p.tex.isAvailable }?.let { Surface(it).also { s -> p.surface = s } }
+                    if (sf != null) {
+                        runCatching { r.attach(p.display, sf) }
+                            .onFailure { Log.w("Workbench", "attach ${p.key()}: $it") }
+                    }
+                }
+            }
+            Log.i("Workbench", "onStart reattached=${list.size}")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (leaving || isFinishing) return
@@ -285,6 +307,21 @@ class WorkbenchActivity : Activity() {
         Hub.onCopied = null; chip?.remove()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (leaving || isFinishing || isChangingConfigurations) return
+        val list = panes.toList().filter { !it.closed && it.display > 0 }
+        if (list.isNotEmpty()) {
+            suspended = true
+            Hub.io.execute {
+                val r = Hub.remote ?: return@execute
+                // 離開 FiveApp 到背景／待機時停掉虛擬螢幕畫面，避免裡面的遊戲或影片持續讓螢幕無法待機
+                list.forEach { p -> runCatching { r.park(p.display) } }
+            }
+            Log.i("Workbench", "onStop parked=${list.size}")
+        }
+    }
+
     override fun onDestroy() {
         Hub.showing = false
         Hub.ui.removeCallbacks(poll)
@@ -298,8 +335,9 @@ class WorkbenchActivity : Activity() {
         val ids = panes.map { it.display }.filter { it > 0 } + parked
         parked.clear()
         if (ids.isNotEmpty()) Hub.io.execute {
-            // 不是用手勢退出（例如從最近使用滑掉）：App 放回背景，畫面停在桌面
+            // 不是用手勢退出（例如從最近使用滑掉）：放回背景並強制釋放所有虛擬螢幕，畫面停在桌面
             letGo(ids)
+            runCatching { Hub.remote?.releaseAll() }
             runCatching { Hub.remote?.exec("am start -a android.intent.action.MAIN -c android.intent.category.HOME --display 0") }
         }
         super.onDestroy()
@@ -579,6 +617,13 @@ class WorkbenchActivity : Activity() {
     private fun start(p: Pane, st: SurfaceTexture, w: Int, h: Int) {
         val dpi = resources.displayMetrics.densityDpi
         val sf = Surface(st); p.surface = sf
+        // 若虛擬螢幕早已存在（例如從背景返回時重建了 TextureView），直接重接畫面避免重複建立虛擬螢幕
+        if (p.display > 0) {
+            Hub.io.execute {
+                if (!p.closed && !leaving) runCatching { Hub.remote?.attach(p.display, sf) }
+            }
+            return
+        }
         p.rendered = false
         p.retried = false
         // 單獨補開一格時立即啟動；整批開啟群組時才依序錯開避免卡在啟動圖示

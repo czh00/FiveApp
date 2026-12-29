@@ -35,5 +35,11 @@ interface IRemote {
     String zuiProbe() = 21;
     /** 回傳幫手版本號，供 App 確認 Shizuku 是否載入新版 RemoteService */
     int serviceVersion() = 22;
+    /** 重新接上暫停中的虛擬螢幕畫面 */
+    void attach(int displayId, in Surface surface) = 23;
+    /** 釋放所有虛擬螢幕，防止背景殘留導致無法待機 */
+    void releaseAll() = 24;
+    /** 目前仍存活的虛擬螢幕數量 */
+    int displayCount() = 25;
     void destroy() = 16777114;
 }

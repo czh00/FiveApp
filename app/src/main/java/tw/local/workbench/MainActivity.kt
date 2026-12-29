@@ -277,6 +277,16 @@ class MainActivity : Activity() {
                 isChecked = Hub.together; contentDescription = "可以同時播放"
                 setOnCheckedChangeListener { _, on -> Hub.setTogether(on) }
             }, null)
+        if (ready && Hub.remote != null) card("釋放殘留虛擬視窗",
+            "如果裝置無法進入待機或畫面異常，點這裡強制釋放所有背景虛擬螢幕", text("釋放", 16f, 0xFFFCA5A5.toInt()).apply {
+                typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0)
+            }) {
+            Hub.io.execute {
+                val n = runCatching { Hub.remote?.displayCount() ?: 0 }.getOrDefault(0)
+                runCatching { Hub.remote?.releaseAll() }
+                Hub.toast(if (n > 0) "已釋放 $n 個殘留虛擬視窗" else "目前沒有殘留虛擬視窗")
+            }
+        }
         if (ready) card("影片自己停掉，或跳出「沒有回應」？", "點這裡複製紀錄，貼給開發者就能查原因", null) {
             Hub.io.execute {
                 val rep = listOf(

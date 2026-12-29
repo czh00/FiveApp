@@ -22,6 +22,7 @@ import kotlin.system.exitProcess
 class RemoteService(ctx: Context) : IRemote.Stub() {
     private val shellCtx = ShellContext(ctx)
     private val displays = ConcurrentHashMap<Int, VirtualDisplay>()
+    private val activeSurfaces = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     private class ShellContext(base: Context) : ContextWrapper(base) {
         override fun getPackageName() = "com.android.shell"
@@ -82,6 +83,7 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
             throw IllegalStateException("建立虛擬螢幕失敗（displayId=$id, ${w}x$h）")
         }
         displays[id] = d
+        activeSurfaces += id
         recorder.start()
         // 鍵盤顯示在該視窗裡；App 要求直橫向時不要把整個虛擬螢幕轉過去
         call(wms, "setDisplayImePolicy", id, 0)
@@ -99,11 +101,35 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
 
     override fun release(displayId: Int) {
         if (displayId == lastFocused) lastFocused = -1
+        activeSurfaces -= displayId
         displays.remove(displayId)?.release()
     }
 
-    /** 關掉畫面但留著 App，等退出工作台時再一起放回平板 */
-    override fun park(displayId: Int) { displays[displayId]?.surface = null }
+    override fun releaseAll() {
+        lastFocused = -1
+        activeSurfaces.clear()
+        val all = displays.values.toList()
+        displays.clear()
+        all.forEach { runCatching { it.release() } }
+        Log.i("Workbench", "releaseAll count=${all.size}")
+    }
+
+    override fun displayCount(): Int = displays.size
+
+    /** 關掉畫面但留著 App（虛擬螢幕會進入 STATE_OFF 省電、不搶螢幕常亮） */
+    override fun park(displayId: Int) {
+        activeSurfaces -= displayId
+        displays[displayId]?.surface = null
+    }
+
+    /** 回到工作台時重新接上原本的虛擬螢幕畫面 */
+    override fun attach(displayId: Int, surface: Surface) {
+        val d = displays[displayId] ?: return
+        if (!surface.isValid) return
+        d.surface = surface
+        activeSurfaces += displayId
+        recorder.start()
+    }
 
     override fun touch(displayId: Int, e: MotionEvent) {
         recorder.lastTouch = SystemClock.uptimeMillis()
@@ -113,7 +139,7 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
         inject(displayId, e)
     }
 
-    private val recorder = PauseRecorder(::exec, ::states) { displays.isNotEmpty() }
+    private val recorder = PauseRecorder(::exec, ::states) { activeSurfaces.isNotEmpty() }
 
     override fun tasks(): String = TaskParser.write(taskList())
 
@@ -287,7 +313,20 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
             it.contains("clone", true) || it.contains("multi", true) ||
                 it.contains("resolver", true) || it.contains("parallel", true)
         }.take(20).joinToString("\n")
-        "create:$lastCreateLog\nusers:\n$users\nresolver:\n$resolver\nprops:\n$props\npkgs:\n$pkgs"
+        val powerDump = exec("dumpsys power").lines().filter {
+            it.contains("mWakefulness=", true) ||
+                it.contains("mHoldScreenWindow=", true) ||
+                it.contains("mScreenOffTimeoutSetting=", true) ||
+                it.contains("mUserActivityTimeoutOverrideFromWindowManager=", true) ||
+                it.contains("mStayOn=", true) ||
+                it.contains("Wake Locks:", true) ||
+                it.contains("PARTIAL_WAKE_LOCK", true) ||
+                it.contains("SCREEN_BRIGHT_WAKE_LOCK", true) ||
+                it.contains("FULL_WAKE_LOCK", true) ||
+                it.contains("fiveapp", true) ||
+                it.contains("workbench", true)
+        }.take(24).joinToString("\n")
+        "create:$lastCreateLog\naliveDisplays:${displays.keys} activeSurfaces:$activeSurfaces\npower:\n$powerDump\nusers:\n$users\nresolver:\n$resolver\nprops:\n$props\npkgs:\n$pkgs"
     }.getOrElse { "probe err: $it" }
 
     /**
@@ -450,6 +489,12 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
 
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile private var cb: ICallback? = null
+    @Volatile private var deathBinder: android.os.IBinder? = null
+    private val clientDied = android.os.IBinder.DeathRecipient {
+        Log.w("Workbench", "client process died, releasing ${displays.size} displays")
+        releaseAll()
+        exitProcess(0)
+    }
 
     /** 剪貼簿、媒體這些系統服務，在這種沒有完整啟動的程序裡要先自己初始化一次。 */
     private val modules by lazy {
@@ -458,7 +503,11 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     }
 
     override fun callback(c: ICallback?) {
+        runCatching { deathBinder?.unlinkToDeath(clientDied, 0) }
         cb = c
+        deathBinder = c?.asBinder()
+        runCatching { deathBinder?.linkToDeath(clientDied, 0) }
+            .onFailure { Log.w("Workbench", "linkToDeath: $it") }
         ui.post { runCatching { clip.hashCode() }.onFailure { Log.w("Workbench", "clip: ${it.cause ?: it}") } }
     }
 
@@ -535,7 +584,8 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     }
 
     override fun destroy() {
-        displays.values.forEach { runCatching { it.release() } }
+        runCatching { deathBinder?.unlinkToDeath(clientDied, 0) }
+        releaseAll()
         exitProcess(0)
     }
 }
