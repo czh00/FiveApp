@@ -59,5 +59,19 @@ object Stall {
 
     private fun blocks() = runCatching { file.readText() }.getOrDefault("").split("\n\n").filter { it.isNotBlank() }
 
+    @Synchronized fun recordCrash(thread: Thread, t: Throwable) = runCatching {
+        val head = "■ " + SimpleDateFormat("MM/dd HH:mm:ss", Locale.US).format(Date()) + " 閃退（${thread.name}）"
+        val trace = android.util.Log.getStackTraceString(t).lines().take(30).joinToString("\n")
+        file.writeText((blocks() + "$head\n$trace").takeLast(6).joinToString("\n\n"))
+    }
+
+    fun installCrashHandler() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, e ->
+            recordCrash(th, e)
+            prev?.uncaughtException(th, e)
+        }
+    }
+
     @Synchronized fun report(): String = blocks().joinToString("\n\n")
 }

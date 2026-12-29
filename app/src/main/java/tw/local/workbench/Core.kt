@@ -8,13 +8,43 @@ data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
     fun has(x: Float, y: Float) = x >= l && x < r && y >= t && y < b
 }
 
+/** 工作台佈局模式 */
+enum class LayoutMode(val id: String, val label: String) {
+    SIDE("side", "左側小窗"),
+    TOP("top", "上方小窗"),
+    GRID("grid", "2X2"),
+    COLUMNS("columns", "1X4");
+
+    /** 均分多窗模式（所有視窗等大、無小窗、可同時多重觸控操作） */
+    val equal get() = this == GRID || this == COLUMNS
+
+    /** 這個模式最多能同時顯示幾個視窗 */
+    val maxPanes get() = if (equal) 4 else Plan.MAX_SMALL + 1
+
+    companion object {
+        fun fromId(id: String?, sideFallback: Boolean = true): LayoutMode =
+            entries.firstOrNull { it.id == id } ?: if (sideFallback) SIDE else TOP
+    }
+}
+
 /**
- * 工作台的位置。小窗跟主視窗同比例，只是縮小，所以換位時 App 不用重新排版。
- * side = true：小窗在左邊；false：小窗在上面。
- * want 是使用者拖出來的大小；count 是目前有幾個小窗。
+ * 工作台的位置。
+ * - SIDE / TOP：小窗跟主視窗同比例，只是縮小，所以換位時 App 不用重新排版。
+ * - GRID（2X2）：四格均分，每個視窗獨立可操作，支援同時多重觸控。
+ * - COLUMNS（1X4）：四直排均分，每個視窗獨立可操作，支援同時多重觸控。
+ * want 是使用者拖出來的大小（僅 SIDE / TOP 使用）；count 是目前有幾個小窗。
  * 特地拉大而一排放不下時不縮回去，改成可以滑動：scroll 是已經滑了多少，maxScroll 是最多能滑多少。
  */
-class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = DEFAULT, count: Int = 0, scroll: Float = 0f) {
+class Plan(
+    val area: Box,
+    val side: Boolean,
+    gap: Int,
+    bar: Int,
+    want: Float = DEFAULT,
+    count: Int = 0,
+    scroll: Float = 0f,
+    val mode: LayoutMode = if (side) LayoutMode.SIDE else LayoutMode.TOP
+) {
     val scale: Float
     val main: Box
     val slots: List<Box>
@@ -22,42 +52,79 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = D
     val scroll: Float
 
     init {
-        // 沒放大時多留一格給「＋」；特地拉大的話就不留，改從選單加 App
-        val big = want > DEFAULT + 0.01f
-        val need = (if (big) count else count + 1).coerceIn(1, MAX_SMALL)
-        fun fit(n: Int): Float = if (side) { val mh = area.h - bar - gap; (area.h - gap * (n + 1f)) / (n * mh) }
-            else { val mw = area.w - 2 * gap; (area.w - gap * (n + 1f)) / (n * mw) }
-        val s = want.coerceIn(MIN, MAX).let { if (big) maxOf(minOf(it, fit(1)), minOf(DEFAULT, fit(need))) else minOf(it, fit(need)) }
-        val n = (MAX_SMALL downTo need).firstOrNull { fit(it) >= s } ?: need
-        scale = s
-        if (side) {
-            val mh = area.h - bar - gap
-            val mw = ((area.w - 3 * gap) / (1 + s)).toInt()
-            main = Box(area.r - gap - mw, area.t + bar, area.r - gap, area.t + bar + mh)
-            val w = (mw * s).toInt(); val h = (mh * s).toInt()
-            val all = h * n + gap * (n - 1)
-            maxScroll = maxOf(0, all + 2 * gap - area.h)
-            this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
-            val top = if (maxScroll > 0) area.t + gap - this.scroll.toInt() else area.t + (area.h - all) / 2
-            slots = (0 until n).map { i ->
-                val t = top + i * (h + gap); Box(area.l + gap, t, area.l + gap + w, t + h)
+        if (mode.equal) {
+            scale = 1f
+            maxScroll = 0
+            this.scroll = 0f
+            val outer = if (bar > 0) gap else 0
+            val cells = if (mode == LayoutMode.GRID) {
+                val cols = 2; val rows = 2
+                val cw = ((area.w - gap * (cols - 1) - outer * 2) / cols).coerceAtLeast(1)
+                val ch = ((area.h - bar * rows - gap * (rows - 1) - outer * 2) / rows).coerceAtLeast(1)
+                val ox = area.l + (area.w - (cw * cols + gap * (cols - 1))) / 2
+                val oy = area.t + (area.h - ((bar + ch) * rows + gap * (rows - 1))) / 2
+                (0 until rows * cols).map { idx ->
+                    val col = idx % cols; val row = idx / cols
+                    val l = ox + col * (cw + gap)
+                    val t = oy + row * (bar + ch + gap) + bar
+                    Box(l, t, l + cw, t + ch)
+                }
+            } else {
+                val cols = 4
+                val cw = ((area.w - gap * (cols - 1) - outer * 2) / cols).coerceAtLeast(1)
+                val ch = (area.h - bar - outer * 2).coerceAtLeast(1)
+                val ox = area.l + (area.w - (cw * cols + gap * (cols - 1))) / 2
+                val t = area.t + outer + bar
+                (0 until cols).map { col ->
+                    val l = ox + col * (cw + gap)
+                    Box(l, t, l + cw, t + ch)
+                }
             }
+            main = cells.first()
+            slots = cells.drop(1)
         } else {
-            val mw = area.w - 2 * gap
-            val mh = ((area.h - bar - 2 * gap) / (1 + s)).toInt()
-            main = Box(area.l + gap, area.b - gap - mh, area.r - gap, area.b - gap)
-            val w = (mw * s).toInt(); val h = (mh * s).toInt()
-            val all = w * n + gap * (n - 1)
-            maxScroll = maxOf(0, all + 2 * gap - area.w)
-            this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
-            val left = if (maxScroll > 0) area.l + gap - this.scroll.toInt() else area.l + (area.w - all) / 2
-            slots = (0 until n).map { i ->
-                val l = left + i * (w + gap); Box(l, area.t + gap, l + w, area.t + gap + h)
+            // 沒放大時多留一格給「＋」；特地拉大的話就不留，改從選單加 App
+            val big = want > DEFAULT + 0.01f
+            val need = (if (big) count else count + 1).coerceIn(1, MAX_SMALL)
+            fun fit(n: Int): Float = if (side) { val mh = area.h - bar - gap; (area.h - gap * (n + 1f)) / (n * mh) }
+                else { val mw = area.w - 2 * gap; (area.w - gap * (n + 1f)) / (n * mw) }
+            val s = want.coerceIn(MIN, MAX).let { if (big) maxOf(minOf(it, fit(1)), minOf(DEFAULT, fit(need))) else minOf(it, fit(need)) }
+            val n = (MAX_SMALL downTo need).firstOrNull { fit(it) >= s } ?: need
+            scale = s
+            val outer = if (bar > 0) gap else 0
+            if (side) {
+                val topPad = if (bar > 0) bar else 0
+                val mh = area.h - topPad - outer
+                val mw = ((area.w - outer * 2 - gap) / (1 + s)).toInt()
+                main = Box(area.r - outer - mw, area.t + topPad, area.r - outer, area.t + topPad + mh)
+                val w = (mw * s).toInt(); val h = (mh * s).toInt()
+                val all = h * n + gap * (n - 1)
+                maxScroll = maxOf(0, all + 2 * outer - area.h)
+                this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
+                val top = if (maxScroll > 0) area.t + outer - this.scroll.toInt() else area.t + (area.h - all) / 2
+                slots = (0 until n).map { i ->
+                    val t = top + i * (h + gap); Box(area.l + outer, t, area.l + outer + w, t + h)
+                }
+            } else {
+                val mw = area.w - 2 * outer
+                val mh = ((area.h - bar - outer - gap) / (1 + s)).toInt()
+                main = Box(area.l + outer, area.b - outer - mh, area.r - outer, area.b - outer)
+                val w = (mw * s).toInt(); val h = (mh * s).toInt()
+                val all = w * n + gap * (n - 1)
+                maxScroll = maxOf(0, all + 2 * outer - area.w)
+                this.scroll = scroll.coerceIn(0f, maxScroll.toFloat())
+                val left = if (maxScroll > 0) area.l + outer - this.scroll.toInt() else area.l + (area.w - all) / 2
+                slots = (0 until n).map { i ->
+                    val l = left + i * (w + gap); Box(l, area.t + outer, l + w, area.t + outer + h)
+                }
             }
         }
     }
 
-    /** 這個位置（螢幕座標）落在哪個視窗：0 主視窗、1 起是小窗、-1 沒有 */
+    /** 取得第 i 格的範圍（0..3 或主視窗+小窗）；超出範圍回傳 null */
+    fun paneBox(i: Int): Box? = if (i == 0) main else slots.getOrNull(i - 1)
+
+    /** 這個位置（螢幕座標）落在哪個視窗：0 主視窗、1 起是其他視窗、-1 沒有 */
     fun hit(x: Float, y: Float): Int = if (main.has(x, y)) 0 else slots.indexOfFirst { it.has(x, y) }.let { if (it < 0) -1 else it + 1 }
 
     companion object {
@@ -68,43 +135,282 @@ class Plan(val area: Box, val side: Boolean, gap: Int, bar: Int, want: Float = D
 
         /** 分隔線拖到 pos 時，小窗應該是主視窗的幾倍 */
         fun ratioAt(area: Box, side: Boolean, gap: Int, bar: Int, pos: Float): Float {
-            val all = if (side) area.w - 3f * gap else area.h - bar - 2f * gap
-            val small = if (side) pos - area.l - 1.5f * gap else pos - area.t - gap - bar / 2f
+            val all = if (side) area.w - (if (bar > 0) 3f else 1f) * gap else area.h - bar - (if (bar > 0) 2f else 1f) * gap
+            val small = if (side) pos - area.l - (if (bar > 0) 1.5f else 0.5f) * gap else pos - area.t - (if (bar > 0) gap + bar / 2f else gap / 2f)
             val t = (small / all).coerceIn(0.01f, 0.45f)
             return (t / (1 - t)).coerceIn(MIN, MAX)
         }
     }
 }
 
+/**
+ * 單一虛擬螢幕的觸控事件正規化：
+ * 1. 多窗同時觸控時，把每個視窗的 pointerId 重新從 0 開始編號，避免只認 pointerId=0 的 App 異常。
+ * 2. 保證 ACTION_DOWN / ACTION_POINTER_DOWN / ACTION_MOVE / ACTION_POINTER_UP / ACTION_UP / ACTION_CANCEL 狀態一致。
+ * 純計算，不碰 Android，方便自動測試。
+ */
+class TouchStream {
+    data class Frame(
+        val downTime: Long,
+        val eventTime: Long,
+        val action: Int,
+        val ids: IntArray,
+        val srcIndices: IntArray,
+        val useLastCoords: Boolean = false
+    )
+
+    private val idMap = LinkedHashMap<Int, Int>() // rawPointerId -> localPointerId (0-based)
+    private var downTime = 0L
+
+    fun reset() { idMap.clear(); downTime = 0L }
+
+    fun activeCount() = idMap.size
+
+    private fun allocId(rawId: Int): Int {
+        idMap[rawId]?.let { return it }
+        val used = idMap.values.toSet()
+        var id = 0
+        while (id in used) id++
+        idMap[rawId] = id
+        return id
+    }
+
+    /**
+     * actionMasked: MotionEvent.actionMasked（0 DOWN, 1 UP, 2 MOVE, 3 CANCEL, 5 POINTER_DOWN, 6 POINTER_UP）
+     * actionIndex: MotionEvent.actionIndex
+     * rawIds: 這個 MotionEvent 裡每個 pointer 的 raw pointerId（依 index 順序）
+     */
+    fun feed(actionMasked: Int, actionIndex: Int, eventTime: Long, rawIds: IntArray): List<Frame> {
+        val out = ArrayList<Frame>(2)
+        if (rawIds.isEmpty()) return out
+        when (actionMasked) {
+            0 -> { // ACTION_DOWN
+                if (idMap.isNotEmpty()) out += cancelFrame(eventTime, true)
+                val raw = rawIds[0]
+                downTime = eventTime
+                val local = allocId(raw)
+                out += Frame(downTime, eventTime, 0, intArrayOf(local), intArrayOf(0))
+            }
+            5 -> { // ACTION_POINTER_DOWN
+                val idx = actionIndex.coerceIn(0, rawIds.lastIndex)
+                val raw = rawIds[idx]
+                if (idMap.isEmpty()) {
+                    downTime = eventTime
+                    val local = allocId(raw)
+                    out += Frame(downTime, eventTime, 0, intArrayOf(local), intArrayOf(idx))
+                } else {
+                    allocId(raw)
+                    val ids = IntArray(rawIds.size) { allocId(rawIds[it]) }
+                    val src = IntArray(rawIds.size) { it }
+                    val action = 5 or (idx shl 8)
+                    out += Frame(downTime, eventTime, action, ids, src)
+                }
+            }
+            2 -> { // ACTION_MOVE
+                if (idMap.isEmpty()) return out
+                val keptSrc = ArrayList<Int>(rawIds.size)
+                val keptIds = ArrayList<Int>(rawIds.size)
+                for (i in rawIds.indices) {
+                    val local = idMap[rawIds[i]] ?: continue
+                    keptSrc += i
+                    keptIds += local
+                }
+                if (keptSrc.isNotEmpty()) {
+                    out += Frame(downTime, eventTime, 2, keptIds.toIntArray(), keptSrc.toIntArray())
+                }
+            }
+            6 -> { // ACTION_POINTER_UP
+                if (idMap.isEmpty()) return out
+                val idx = actionIndex.coerceIn(0, rawIds.lastIndex)
+                val raw = rawIds[idx]
+                if (raw !in idMap) return out
+                if (idMap.size == 1 || rawIds.size == 1) {
+                    val local = idMap.remove(raw)!!
+                    out += Frame(downTime, eventTime, 1, intArrayOf(local), intArrayOf(idx))
+                    downTime = 0L
+                } else {
+                    val keptSrc = ArrayList<Int>(rawIds.size)
+                    val keptIds = ArrayList<Int>(rawIds.size)
+                    var localActionIdx = 0
+                    for (i in rawIds.indices) {
+                        val local = idMap[rawIds[i]] ?: continue
+                        if (i == idx) localActionIdx = keptSrc.size
+                        keptSrc += i
+                        keptIds += local
+                    }
+                    idMap.remove(raw)
+                    val action = 6 or (localActionIdx shl 8)
+                    out += Frame(downTime, eventTime, action, keptIds.toIntArray(), keptSrc.toIntArray())
+                }
+            }
+            1 -> { // ACTION_UP
+                if (idMap.isEmpty()) return out
+                val idx = actionIndex.coerceIn(0, rawIds.lastIndex)
+                val raw = rawIds[idx]
+                val local = idMap[raw] ?: idMap.values.first()
+                out += Frame(downTime, eventTime, 1, intArrayOf(local), intArrayOf(idx))
+                idMap.clear(); downTime = 0L
+            }
+            3 -> { // ACTION_CANCEL
+                if (idMap.isEmpty()) return out
+                out += cancelFrame(eventTime, true)
+            }
+        }
+        return out
+    }
+
+    private fun cancelFrame(eventTime: Long, useLastCoords: Boolean): Frame {
+        val entries = idMap.entries.toList()
+        val ids = IntArray(entries.size) { entries[it].value }
+        val src = IntArray(entries.size) { it }
+        idMap.clear()
+        val dt = downTime; downTime = 0L
+        return Frame(dt, eventTime, 3, ids, src, useLastCoords)
+    }
+}
+
+data class AppKey(val pkg: String, val user: Int = 0, val pinned: Boolean = false)
+
+/**
+ * 多使用者／應用分身（如 Y700 雙開 userId=999）的套件識別格式：
+ * - 主使用者（0）："com.example.app"（固定："!com.example.app"）
+ * - 其他使用者："com.example.app@999"（固定："!com.example.app@999"）
+ * 向下相容舊版工作組與偏好設定。
+ */
+object AppRef {
+    /** 工作組存檔中代表空格（保持原位不遞補）的佔位符號 */
+    const val EMPTY = "_"
+
+    fun isEmpty(raw: String) = raw == EMPTY
+
+    fun parse(raw: String): AppKey {
+        val pinned = raw.startsWith("!")
+        val body = if (pinned) raw.substring(1) else raw
+        val at = body.lastIndexOf('@')
+        if (at <= 0) return AppKey(body, 0, pinned)
+        val user = body.substring(at + 1).toIntOrNull() ?: return AppKey(body, 0, pinned)
+        return AppKey(body.substring(0, at), user, pinned)
+    }
+
+    fun id(pkg: String, user: Int): String = if (user == 0) pkg else "$pkg@$user"
+    fun format(pkg: String, user: Int, pinned: Boolean = false): String =
+        (if (pinned) "!" else "") + id(pkg, user)
+
+    fun userTag(user: Int, userName: String? = null): String? = when {
+        user == 0 -> null
+        user == 999 -> "分身"
+        !userName.isNullOrBlank() && (
+            userName.contains("clone", true) ||
+            userName.contains("multi", true) ||
+            userName.contains("dual", true) ||
+            userName.contains("分身") ||
+            userName.contains("雙開") ||
+            userName.contains("应用分身")
+        ) -> "分身"
+        !userName.isNullOrBlank() -> userName.take(4)
+        else -> "U$user"
+    }
+
+    /** 為多個分身使用者產生可區分的標籤（只有 1 個時顯示「分身」，多個時顯示「分身1」「分身2」…）。 */
+    fun buildUserTags(users: List<UserAccount>): Map<Int, String> {
+        val others = users.filter { it.id != 0 }.distinctBy { it.id }.sortedBy { it.id }
+        if (others.isEmpty()) return emptyMap()
+        if (others.size == 1) {
+            val u = others[0]
+            return mapOf(u.id to (userTag(u.id, u.name) ?: "U${u.id}"))
+        }
+        val out = LinkedHashMap<Int, String>()
+        var cloneIdx = 1
+        for (u in others) {
+            val base = userTag(u.id, u.name) ?: "U${u.id}"
+            out[u.id] = if (base == "分身") "分身${cloneIdx++}" else base
+        }
+        return out
+    }
+}
+
+data class UserAccount(val id: Int, val name: String)
+data class UserAppEntry(val user: Int, val userName: String, val pkg: String, val component: String, val label: String = "")
+
+/** 解析 `pm list users` 與 `cmd package query-activities --brief` 的純計算工具。 */
+object UserParser {
+    private val userRe = Regex("""UserInfo\{(\d+):([^:}]*):""")
+    private val compRe = Regex("""^\s*([A-Za-z0-9._]+)/([A-Za-z0-9._$]+)\s*$""")
+
+    fun parseUsers(text: String): List<UserAccount> =
+        userRe.findAll(text).map { UserAccount(it.groupValues[1].toInt(), it.groupValues[2].trim()) }.toList()
+
+    fun parseActivities(text: String): List<Pair<String, String>> {
+        val seen = LinkedHashMap<String, String>()
+        for (line in text.lines()) {
+            val m = compRe.find(line) ?: continue
+            val pkg = m.groupValues[1]
+            val cls = m.groupValues[2]
+            if (pkg == "android" || cls.contains("ResolverActivity") || cls.contains("ChooserActivity")) continue
+            if (pkg !in seen) seen[pkg] = "$pkg/$cls"
+        }
+        return seen.entries.map { it.key to it.value }
+    }
+
+    fun writeUserApps(list: List<UserAppEntry>): String = list.joinToString("\n") { e ->
+        val safeName = e.userName.replace(Regex("[\\t\\r\\n]+"), " ").trim()
+        val safeLabel = e.label.replace(Regex("[\\t\\r\\n]+"), " ").trim()
+        "${e.user}\t$safeName\t${e.pkg}\t${e.component}\t$safeLabel"
+    }
+
+    fun readUserApps(text: String): List<UserAppEntry> = text.lines().mapNotNull { l ->
+        val a = l.split('\t')
+        if (a.size < 4) return@mapNotNull null
+        val uid = a[0].toIntOrNull() ?: return@mapNotNull null
+        UserAppEntry(uid, a[1], a[2], a[3], a.getOrElse(4) { "" })
+    }
+}
+
 data class TaskInfo(
-    val id: Int, val pkg: String, val display: Int, val visible: Boolean, val type: String
+    val id: Int, val pkg: String, val display: Int, val visible: Boolean, val type: String, val user: Int = 0
 )
 
 object TaskParser {
     private val rootRe = Regex("""RootTask id=.*?displayId=(\d+)""")
     private val typeRe = Regex("""mActivityType=(\w+)""")
     private val taskRe = Regex("""taskId=(\d+): ([^/\s]+)""")
+    private val userRe = Regex("""\buserId=(\d+)""")
 
     /** 解析 `am stack list`；每個螢幕裡，前面的在上層。 */
     fun parse(text: String): List<TaskInfo> {
         val out = ArrayList<TaskInfo>()
         var display = 0
         var type = "undefined"
+        var rootUser = 0
         for (line in text.lines()) {
-            rootRe.find(line)?.let { display = it.groupValues[1].toInt(); type = "undefined" }
+            rootRe.find(line)?.let {
+                display = it.groupValues[1].toInt()
+                type = "undefined"
+                rootUser = userRe.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            }
             typeRe.find(line)?.let { type = it.groupValues[1] }
             val m = taskRe.find(line) ?: continue
-            out += TaskInfo(m.groupValues[1].toInt(), m.groupValues[2], display, line.contains("visible=true"), type)
+            val u = userRe.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: rootUser
+            out += TaskInfo(m.groupValues[1].toInt(), m.groupValues[2], display, line.contains("visible=true"), type, u)
         }
         return out
     }
 
     /** 幫手直接傳回來的格式，跟 parse 的結果一樣，但不用另外開一個 am 程序。 */
-    fun write(l: List<TaskInfo>) = l.joinToString("\n") { "${it.id},${it.pkg},${it.display},${if (it.visible) 1 else 0},${it.type}" }
+    fun write(l: List<TaskInfo>) = l.joinToString("\n") {
+        "${it.id},${it.pkg},${it.display},${if (it.visible) 1 else 0},${it.type},${it.user}"
+    }
 
     fun read(s: String): List<TaskInfo> = s.lines().mapNotNull { l ->
         val a = l.split(",")
-        if (a.size != 5) null else TaskInfo(a[0].toIntOrNull() ?: return@mapNotNull null, a[1], a[2].toIntOrNull() ?: 0, a[3] == "1", a[4])
+        if (a.size < 5) null else TaskInfo(
+            a[0].toIntOrNull() ?: return@mapNotNull null,
+            a[1],
+            a[2].toIntOrNull() ?: 0,
+            a[3] == "1",
+            a[4],
+            a.getOrNull(5)?.toIntOrNull() ?: 0
+        )
     }
 }
 

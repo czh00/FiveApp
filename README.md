@@ -1,46 +1,28 @@
-# 平板工作台
+# FiveApp
 
-在任何 App 裡從右下角往內滑，目前的 App 就縮成主視窗，旁邊一排等比例縮小、會動的小窗，點一下就換位。免 Root，需要 [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next/releases/latest)（原版 Shizuku 也能用，但不會開機自動啟動）。
+基於 [steve19860004/tablet-workbench](https://github.com/steve19860004/tablet-workbench) 修改的多視窗工作台（套件 ID：`tw.local.fiveapp`，可與原版共存安裝）。免 Root，需要 [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next/releases/latest)（或原版 Shizuku）。
 
-- 下載：<https://github.com/steve19860004/tablet-workbench/releases/latest/download/TabletWorkbench.apk>
-- 圖文教學：<https://steve19860004.github.io/timeline-macrodroid-guide/workbench.html>
-- 目標機種：聯想 Legion Tab 8.8 吋第三代（TB321FU，ZUI 17.5／Android 16）
+- 下載：<https://github.com/czh00/FiveApp/releases/latest>
+- 原專案：<https://github.com/steve19860004/tablet-workbench>
 
-| 動作 | 怎麼做 |
-| --- | --- |
-| 打開 | 右下角小圓弧往內滑 |
-| 換位 | 點小窗 |
-| 加 App | 點 ＋，可以打字搜尋 |
-| 調整大小 | 拖主視窗和小窗中間那條線，點兩下恢復。小窗太大放不下時，順著那一排滑就能看到其他的 |
-| 小窗播放、暫停 | 點小窗右下角的按鈕 |
-| 不換位操作小窗 | 長按小窗 → 放大操作 |
-| 跨視窗貼上 | 複製後，把黃色標籤拖到要貼的視窗 |
-| 移除 | 小窗往左滑 |
-| 排順序、固定 | 長按小窗 |
-| 工作組 | 「•••」→「工作組」，存起來之後一按全開，也能放到桌面 |
-| 兩個影片一起播 | 按主視窗上面的 •••，打開「可以同時播放」（整台平板有效） |
-| 省電 | 預設把工作台的畫面更新率請求降到 60Hz；想要更順，從「•••」關掉「省電」 |
-| 回到全螢幕 | 從主視窗右下角往外滑 |
+## 主要新增與修改
 
-## 已知限制
+- **均分佈局 `2X2` 與 `1X4`**：四格均分／四直排均分，無小視窗、外緣 0px 貼邊、極細中央分隔線。
+- **跨視窗多重觸控**：每個視窗獨立 `Glass`（`FLAG_SPLIT_TOUCH`）+ `TouchStream` 正規化 `pointerId`，並啟用 `VIRTUAL_DISPLAY_FLAG_OWN_FOCUS`，支援多指同時操作不同視窗與單窗多指手勢。
+- **最大化視野**：執行時自動隱藏狀態列（直向／橫向上緣 0px 滿版），移除各 App 標題欄，僅於左上角疊加半透明 `•••` 選單按鈕。
+- **焦點指示與原位替換**：目前焦點視窗（`•••`「移除這個視窗」的對象）上緣中央顯示綠點；滿 4 格時再加入 App 會原位替換綠點格。
+- **固定格位不遞補**：均分模式移除某一格視窗後其他視窗位置保持不變，原格顯示 `＋` 按鈕；工作組支援記錄佈局與空格位置（`_` 佔位符）。
+- **多使用者／應用分身多開支援**：支援掃描並啟動其他使用者（如 ZUI／ZUXOS 應用分身 `900`、`901`、`902`、`903`），清單顯示「分身1～分身4」徽章，並提供 `LauncherApps`／多路徑啟動與診斷紀錄。
+- **穩定性改進**：本體與分身啟動策略分離、解鎖後自動喚醒重繪、Shizuku `RemoteService` 版本自動檢查與重綁、建立虛擬螢幕防撞與自動重試。
 
-- 禁止截圖的 App（銀行、Netflix 等）放進來可能是黑畫面。
-- 「設定」「檔案」會藏起一般懸浮窗。要在裡面用手勢，請在設定頁打開「「設定」「檔案」裡也能滑」（用無障礙服務放小圓弧，不讀取畫面）。
-- 跨視窗貼上是「複製後拖標籤」，不能直接拖圖片；圖片能不能貼要看對方 App 支不支援。
-- 小窗的畫面會一直更新，沒有另外降速；開越多小窗越耗電。
+## 建置方式
 
-## 更新紀錄
+```bash
+gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
+```
 
-- 2026-12-27　0.4.1：新增第一次設定精靈；開滿 4 個小窗也能拉大；減少背景工作、新增省電（60Hz）；減少進出工作台時卡住的情況，並會記下卡在哪裡，方便回報。
-- 2026-12-27　0.4.0：可以拖動調整大小；小窗直接播放／暫停；小窗放大操作；「設定」「檔案」裡也能滑；複製後拖標籤跨視窗貼上；加上支持開發與回報入口。
-- 2026-12-27　0.3.0：新增工作組（可放桌面捷徑）；重開機後自動恢復手勢，Shizuku 沒啟動會通知；改用 Shizuku Next。
-- 2026-12-26　0.2.2：修正換位後點輸入框鍵盤常常不出來；新增「可以同時播放」開關，兩個 App 的影片不會互相暫停；快速外滑也能退出；新增影片停止紀錄，方便回報。
-- 2026-12-25　0.2.1：加入 App 時可以打字搜尋；「•••」選單多了「加入 App」；快速左滑移除更準。
-- 2026-12-25　0.2.0：整個重做。改用右下角內滑手勢、等比例即時小窗、換位動畫、＋加入、左滑移除、長按排序與固定、外滑退出。
-- 2026-12-25　0.1.0：測試版。
+輸出位於 `app/build/outputs/apk/release/app-release.apk`。
 
-## ☕ 支持開發・回報問題
+## 授權
 
-永久免費、不鎖功能。覺得好用歡迎[請我喝杯咖啡](https://steve19860004.github.io/timeline-macrodroid-guide/support.html?app=workbench)；遇到問題可以[回報 bug](https://github.com/steve19860004/tablet-workbench/issues/new?template=bug.yml)，也歡迎[提功能建議](https://github.com/steve19860004/tablet-workbench/issues/new?template=feature.yml)。
-
-本專案為獨立製作，與 vivo／iQOO、聯想無關。授權：GPLv3。
+本專案延續原專案授權：**GPLv3**（詳見 [LICENSE](LICENSE)）。

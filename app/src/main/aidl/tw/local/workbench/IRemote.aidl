@@ -25,7 +25,15 @@ interface IRemote {
     void toggleMedia(String pkg) = 16;
     /** 貼到指定的螢幕；x 小於 0 表示貼在目前的游標 */
     oneway void paste(int displayId, float x, float y) = 17;
-    /** 目前所有工作，一行一個：編號,套件,螢幕,看不看得到,種類 */
+    /** 目前所有工作，一行一個：編號,套件,螢幕,看不看得到,種類,使用者ID */
     String tasks() = 18;
+    /** 其他使用者（分身／雙開／工作設定檔）的可啟動 App，一行一個：userId\tuserName\tpkg\tcomponent\tlabel */
+    String userApps() = 19;
+    /** 優先用 LauncherApps.startMainActivity（模擬桌面啟動，嘗試繞過 ZUI com.zui.resolver），失敗時回傳錯誤原因 */
+    String startMain(String pkg, String component, int userId, int displayId) = 20;
+    /** 取得 ZUI/ZUXOS 分身與 resolver 診斷資訊 */
+    String zuiProbe() = 21;
+    /** 回傳幫手版本號，供 App 確認 Shizuku 是否載入新版 RemoteService */
+    int serviceVersion() = 22;
     void destroy() = 16777114;
 }

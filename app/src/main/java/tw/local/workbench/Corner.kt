@@ -50,6 +50,6 @@ class Corner(c: Context, private val d: Float, private val fire: () -> Unit) : V
             (44 * d).toInt(), (44 * d).toInt(), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.END; title = "工作台角落" }
+        ).apply { gravity = Gravity.BOTTOM or Gravity.END; title = "FiveApp 角落" }
     }
 }

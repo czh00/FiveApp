@@ -48,15 +48,39 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
         { e: InputEvent -> m.invoke(o, e, 0) }
     }
 
+    @Volatile private var lastCreateLog = ""
+    override fun serviceVersion(): Int = Hub.REMOTE_VER
+
     override fun create(surface: Surface, w: Int, h: Int, dpi: Int): Int {
+        if (!surface.isValid) {
+            lastCreateLog = "invalid surface ${w}x$h dpi=$dpi"
+            throw IllegalStateException("Surface 無效（${w}x$h）")
+        }
         val dm = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
             .apply { isAccessible = true }.newInstance(shellCtx)
         var flags = 1 or 8 or (1 shl 6)                       // 公開、只放自己的內容、可觸控
         if (Build.VERSION.SDK_INT >= 33) flags = flags or (1 shl 10) or (1 shl 13) // 受信任、不出觸控聲
-        // 不要加「有自己的焦點」（1 shl 14）：每個視窗都自認有焦點時，換位後系統不知道輸入法該給誰，鍵盤就不出來
-        val d = dm.createVirtualDisplay("workbench", w, h, dpi, surface, flags)
-            ?: throw IllegalStateException("建立虛擬螢幕失敗")
-        val id = d.display.displayId
+        val ownFocus = if (Build.VERSION.SDK_INT >= 33) flags or (1 shl 14) else flags
+        val vName = "fiveapp-${SystemClock.uptimeMillis()}"
+
+        var d = runCatching { dm.createVirtualDisplay(vName, w, h, dpi, surface, ownFocus) }
+            .onFailure { Log.w("Workbench", "create with OWN_FOCUS failed, fallback: $it") }
+            .getOrNull()
+        var id = d?.display?.displayId ?: -1
+        var usedFlags = ownFocus
+        if (d == null || id <= 0) {
+            val firstId = id
+            runCatching { d?.release() }
+            Log.w("Workbench", "create with OWN_FOCUS returned invalid id=$firstId, retry without OWN_FOCUS")
+            usedFlags = flags
+            d = dm.createVirtualDisplay("$vName-b", w, h, dpi, surface, flags)
+            id = d?.display?.displayId ?: -1
+        }
+        lastCreateLog = "name=$vName ${w}x$h dpi=$dpi flags=$usedFlags id=$id alive=${displays.keys}"
+        if (d == null || id <= 0) {
+            runCatching { d?.release() }
+            throw IllegalStateException("建立虛擬螢幕失敗（displayId=$id, ${w}x$h）")
+        }
         displays[id] = d
         recorder.start()
         // 鍵盤顯示在該視窗裡；App 要求直橫向時不要把整個虛擬螢幕轉過去
@@ -73,16 +97,267 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
 
     override fun resize(displayId: Int, w: Int, h: Int, dpi: Int) { displays[displayId]?.resize(w, h, dpi) }
 
-    override fun release(displayId: Int) { displays.remove(displayId)?.release() }
+    override fun release(displayId: Int) {
+        if (displayId == lastFocused) lastFocused = -1
+        displays.remove(displayId)?.release()
+    }
 
     /** 關掉畫面但留著 App，等退出工作台時再一起放回平板 */
     override fun park(displayId: Int) { displays[displayId]?.surface = null }
 
-    override fun touch(displayId: Int, e: MotionEvent) { recorder.lastTouch = SystemClock.uptimeMillis(); inject(displayId, e) }
+    override fun touch(displayId: Int, e: MotionEvent) {
+        recorder.lastTouch = SystemClock.uptimeMillis()
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && displayId != lastFocused) {
+            focusDisplay(displayId)
+        }
+        inject(displayId, e)
+    }
 
     private val recorder = PauseRecorder(::exec, ::states) { displays.isNotEmpty() }
 
     override fun tasks(): String = TaskParser.write(taskList())
+
+    /**
+     * 依序嘗試多種原生啟動路徑，並在每個路徑後短暫檢查是否被 ZUI 攔截成 com.zui.resolver；
+     * 本體（userId=0）與分身（userId!=0）分開記錄最佳模式，避免分身所需的 MULTIPLE_TASK 影響本體冷啟動。
+     */
+    @Volatile private var bestOwnerMode: String? = null
+    @Volatile private var bestCloneMode: String? = null
+
+    private fun waitLanded(displayId: Int, timeoutMs: Long): TaskInfo? {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            val t = taskList().firstOrNull { it.display == displayId }
+            if (t != null) return t
+            Thread.sleep(100)
+        }
+        return null
+    }
+
+    private fun removeTaskQuiet(taskId: Int) {
+        runCatching {
+            val m = atms.javaClass.methods.firstOrNull { it.name == "removeTask" && it.parameterTypes.size == 1 }
+            m?.invoke(atms, taskId)
+        }
+    }
+
+    override fun startMain(pkg: String, component: String, userId: Int, displayId: Int): String {
+        val cn = android.content.ComponentName.unflattenFromString(component)
+            ?: return "ERR:bad_component:$component"
+        val userHandle = runCatching {
+            android.os.UserHandle::class.java.getMethod("of", Int::class.javaPrimitiveType).invoke(null, userId) as android.os.UserHandle
+        }.getOrElse { return "ERR:user_handle:${it.cause ?: it}" }
+        val opts = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
+        val isOwner = userId == 0
+
+        val flagsStd = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+            android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        val flagsMulti = flagsStd or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        val useFlags = if (isOwner) flagsStd else flagsMulti
+
+        val modes = LinkedHashMap<String, () -> String>()
+        modes["LA"] = {
+            val la = shellCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            la.startMainActivity(cn, userHandle, null, opts)
+            "ok"
+        }
+        if (isOwner) {
+            // 本體冷啟動優先走標準 am start（不加 MULTIPLE_TASK，避免單實例遊戲冷啟動異常）
+            modes["AM_STD"] = {
+                val out = exec("am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n '$component'")
+                if (out.contains("Error") || out.contains("Exception")) throw IllegalStateException(out.replace('\n', ' ').take(90))
+                out.replace('\n', ' ').take(100)
+            }
+        }
+        modes["ILA"] = {
+            val b = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+                .invoke(null, "launcherapps") as android.os.IBinder
+            val s = Class.forName("android.content.pm.ILauncherApps\$Stub")
+                .getMethod("asInterface", android.os.IBinder::class.java).invoke(null, b)!!
+            val m = s.javaClass.methods.firstOrNull {
+                it.name == "startActivityAsUserWithFeature" || it.name == "startActivityAsUser"
+            } ?: throw NoSuchMethodException("no startActivityAsUser on ILauncherApps")
+            val args = m.parameterTypes.map { t ->
+                when (t) {
+                    android.content.ComponentName::class.java -> cn
+                    android.os.UserHandle::class.java -> userHandle
+                    android.os.Bundle::class.java -> opts
+                    String::class.java -> "com.android.shell"
+                    android.content.Intent::class.java -> android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setComponent(cn).addFlags(useFlags)
+                    else -> null
+                }
+            }.toTypedArray()
+            m.invoke(s, *args)
+            "ok(${m.name}/${m.parameterTypes.size})"
+        }
+        modes["ATMS_LAUNCHER_UID"] = {
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                .setComponent(cn)
+                .addFlags(useFlags)
+            val m = atms.javaClass.methods.firstOrNull {
+                it.name == "startActivityAsUser" && it.parameterTypes.size == 12 &&
+                    it.parameterTypes[11] == Int::class.javaPrimitiveType
+            } ?: throw NoSuchMethodException("no startActivityAsUser/12")
+            val code = m.invoke(atms, null, "com.android.shell", null, intent, null, null, null, 0, 0, null, opts, userId) as? Int ?: -1
+            if (code < 0) throw IllegalStateException("code=$code")
+            "code=$code"
+        }
+        modes["ATMS_NOACT_NULL"] = {
+            val intent = android.content.Intent().setComponent(cn).addFlags(useFlags)
+            val m = atms.javaClass.methods.firstOrNull {
+                it.name == "startActivityAsUser" && it.parameterTypes.size == 12 &&
+                    it.parameterTypes[11] == Int::class.javaPrimitiveType
+            } ?: throw NoSuchMethodException("no startActivityAsUser/12")
+            val code = m.invoke(atms, null, null, null, intent, null, null, null, 0, 0, null, opts, userId) as? Int ?: -1
+            if (code < 0) throw IllegalStateException("code=$code")
+            "code=$code"
+        }
+        modes["ATMS_NOACT_SHELL"] = {
+            val intent = android.content.Intent().setComponent(cn).addFlags(useFlags)
+            val m = atms.javaClass.methods.firstOrNull {
+                it.name == "startActivityAsUser" && it.parameterTypes.size == 12 &&
+                    it.parameterTypes[11] == Int::class.javaPrimitiveType
+            } ?: throw NoSuchMethodException("no startActivityAsUser/12")
+            val code = m.invoke(atms, null, "com.android.shell", null, intent, null, null, null, 0, 0, null, opts, userId) as? Int ?: -1
+            if (code < 0) throw IllegalStateException("code=$code")
+            "code=$code"
+        }
+        if (!isOwner) {
+            modes["AM_MULTI"] = {
+                val out = exec("am start --user $userId --display $displayId --activity-multiple-task -f 0x10200000 -n '$component'")
+                out.replace('\n', ' ').take(100)
+            }
+        }
+
+        val savedMode = if (isOwner) bestOwnerMode else bestCloneMode
+        val ordered = modes.entries.sortedBy { if (it.key == savedMode) 0 else 1 }
+        val trace = ArrayList<String>()
+        var lastResolverTask = -1
+        for ((name, fn) in ordered) {
+            val res = runCatching(fn)
+            if (res.isFailure) {
+                val err = res.exceptionOrNull()?.let { it.cause ?: it }.toString().take(90)
+                trace += "$name:ERR($err)"
+                continue
+            }
+            val msg = res.getOrDefault("")
+            val waitMs = if (isOwner) 1400L else 900L
+            val landed = waitLanded(displayId, waitMs)
+            if (landed != null && landed.pkg == pkg) {
+                if (isOwner) bestOwnerMode = name else bestCloneMode = name
+                trace += "$name:WIN(t=${landed.id},u=${landed.user})"
+                return "OK:$name|" + trace.joinToString("; ")
+            }
+            if (landed != null && landed.pkg == "com.zui.resolver") {
+                lastResolverTask = landed.id
+                trace += "$name:RESOLVER(t=${landed.id},$msg)"
+                // 若還沒試完其他路徑，先收掉這次的 resolver 避免干擾下一條
+                if (name != ordered.last().key) {
+                    removeTaskQuiet(landed.id)
+                    Thread.sleep(150)
+                }
+                continue
+            }
+            if (landed == null && isOwner) {
+                // 本體冷啟動（尤其大型 Unity 遊戲）沒有被攔截成 resolver、只是還沒建好 task：
+                // 不要連續補發其他啟動模式，避免把剛啟動的遊戲重複拉起或蓋掉
+                trace += "$name:PENDING($msg)"
+                return "OK:$name|PENDING|" + trace.joinToString("; ")
+            }
+            trace += "$name:MISS(${landed?.pkg ?: "none"},$msg)"
+        }
+        // 若所有路徑都觸發了 resolver，保留最後一個在畫面上方便使用者或後續處理
+        if (lastResolverTask > 0) {
+            return "RESOLVER:" + trace.joinToString("; ")
+        }
+        return "ERR:" + trace.joinToString("; ")
+    }
+
+    override fun zuiProbe(): String = runCatching {
+        val users = exec("pm list users").trim()
+        val actDump = exec("dumpsys activity activities")
+        val resolver = actDump.lines().filter {
+            it.contains("zui.resolver", true) || it.contains("ListUserActivity", true) ||
+                it.contains("monsterhunter", true) || it.contains("launchedFromPackage", true)
+        }.take(24).joinToString("\n")
+        val props = exec("getprop ro.zui.version.display; getprop ro.com.zui.version").trim()
+        val pkgs = exec("pm list packages").lines().filter {
+            it.contains("clone", true) || it.contains("multi", true) ||
+                it.contains("resolver", true) || it.contains("parallel", true)
+        }.take(20).joinToString("\n")
+        "create:$lastCreateLog\nusers:\n$users\nresolver:\n$resolver\nprops:\n$props\npkgs:\n$pkgs"
+    }.getOrElse { "probe err: $it" }
+
+    /**
+     * 找出所有非 0 使用者（例如 Y700 應用分身 999、工作設定檔 10 等）內的可啟動 App。
+     * 先用 UserManager / pm list users 取得使用者，再用 cmd package query-activities 查詢。
+     */
+    override fun userApps(): String = runCatching {
+        val users = listUsers().filter { it.id != 0 }
+        if (users.isEmpty()) return@runCatching ""
+        val out = ArrayList<UserAppEntry>()
+        for (u in users) {
+            val found = LinkedHashMap<String, String>()
+            val q = exec("cmd package query-activities --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+            UserParser.parseActivities(q).forEach { (pkg, comp) -> found.putIfAbsent(pkg, comp) }
+            // 部分 ROM 的 query-activities 可能不完整，再補掃該使用者的第三方套件
+            val pkgs = exec("pm list packages -3 --user ${u.id}").lines()
+                .mapNotNull { l -> l.trim().removePrefix("package:").takeIf { it.isNotBlank() && it != l.trim() } }
+            for (pkg in pkgs) {
+                if (pkg in found) continue
+                val comp = exec("cmd package resolve-activity --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $pkg")
+                    .let { UserParser.parseActivities(it).firstOrNull()?.second } ?: continue
+                found.putIfAbsent(pkg, comp)
+            }
+            for ((pkg, comp) in found) {
+                val lbl = appLabelAsUser(pkg, u.id)
+                out += UserAppEntry(u.id, u.name, pkg, comp, lbl)
+            }
+        }
+        Log.i("Workbench", "userApps users=${users.map { "${it.id}:${it.name}" }} count=${out.size}")
+        UserParser.writeUserApps(out)
+    }.getOrElse {
+        Log.w("Workbench", "userApps: $it")
+        ""
+    }
+
+    private fun listUsers(): List<UserAccount> {
+        val merged = LinkedHashMap<Int, UserAccount>()
+        runCatching {
+            val um = shellCtx.getSystemService(Context.USER_SERVICE)!!
+            val m = um.javaClass.methods.firstOrNull { it.name == "getUsers" && it.parameterTypes.isEmpty() }
+                ?: um.javaClass.methods.firstOrNull { it.name == "getUsers" && it.parameterTypes.size == 1 }
+            val list = if (m != null && m.parameterTypes.isEmpty()) m.invoke(um) as List<*>
+            else if (m != null) m.invoke(um, true) as List<*>
+            else emptyList<Any?>()
+            list.forEach { ui ->
+                ui ?: return@forEach
+                val c = ui.javaClass
+                val id = runCatching { c.getField("id").getInt(ui) }.getOrNull() ?: return@forEach
+                val name = runCatching { c.getField("name").get(ui) as? String }.getOrNull().orEmpty()
+                merged[id] = UserAccount(id, name)
+            }
+        }
+        UserParser.parseUsers(exec("pm list users")).forEach { u ->
+            merged.putIfAbsent(u.id, u)
+        }
+        return merged.values.sortedBy { it.id }
+    }
+
+    private fun appLabelAsUser(pkg: String, userId: Int): String = runCatching {
+        val pm = shellCtx.packageManager
+        val m = pm.javaClass.methods.firstOrNull {
+            it.name == "getApplicationInfoAsUser" && it.parameterTypes.size == 3 &&
+                it.parameterTypes[0] == String::class.java &&
+                it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                it.parameterTypes[2] == Int::class.javaPrimitiveType
+        }
+        val ai = if (m != null) m.invoke(pm, pkg, 0, userId) as android.content.pm.ApplicationInfo
+        else pm.getApplicationInfo(pkg, 0)
+        ai.loadLabel(pm).toString()
+    }.getOrDefault("")
 
     /**
      * 直接問系統，不要每次都開一個 am 程序；工作台每 2 秒會問一次，累積起來很吃電。
@@ -95,10 +370,14 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
             val c = r!!.javaClass
             val ids = c.getField("childTaskIds").get(r) as IntArray
             val names = c.getField("childTaskNames").get(r) as Array<*>
+            val userIds = c.getField("childTaskUserIds").get(r) as IntArray
+            if (userIds.size != ids.size) throw IllegalStateException("childTaskUserIds size mismatch")
             val display = c.getField("displayId").getInt(r)
             val visible = c.getField("visible").getBoolean(r)
             val type = when (c.getMethod("getActivityType").invoke(r) as Int) { 0 -> "undefined"; 1 -> "standard"; 2 -> "home"; 3 -> "recents"; else -> "other" }
-            ids.forEachIndexed { i, id -> out += TaskInfo(id, (names.getOrNull(i) as? String ?: "unknown").substringBefore("/"), display, visible, type) }
+            ids.forEachIndexed { i, id ->
+                out += TaskInfo(id, (names.getOrNull(i) as? String ?: "unknown").substringBefore("/"), display, visible, type, userIds[i])
+            }
         }
         out
     }.getOrElse {
@@ -159,9 +438,13 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     /** 跟觸控走同一條排隊的路，保證「先切焦點、再點下去」，鍵盤才會每次都出來。 */
     override fun focusDisplay(displayId: Int) {
         val m = atms.javaClass.methods.firstOrNull { it.name == "focusTopTask" && it.parameterTypes.size == 1 }
-        if (m != null && runCatching { m.invoke(atms, displayId) }.isSuccess) return
-        taskList().firstOrNull { it.display == displayId }?.let { focus(it.id) }
+        if (m != null && runCatching { m.invoke(atms, displayId) }.isSuccess) {
+            lastFocused = displayId
+            return
+        }
+        taskList().firstOrNull { it.display == displayId }?.let { focus(it.id); lastFocused = displayId }
     }
+    @Volatile private var lastFocused = -1
 
     // ── 小窗播放鍵、跨視窗貼上 ─────────────────
 

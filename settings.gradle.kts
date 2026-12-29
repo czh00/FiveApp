@@ -12,7 +12,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TabletWorkbench"
+rootProject.name = "FiveApp"
 include(":app")
 
 // 只給模擬平板測試用的影片播放 App

@@ -8,20 +8,25 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Icon
 
-/** 工作組：第一個是主視窗，其餘是小窗；固定的前面加 ! */
-data class Group(val name: String, val apps: List<String>)
+/** 工作組：第一個是主視窗，其餘是小窗；固定的前面加 !；layout 記錄存檔時的佈局 ID（舊版存檔為 null） */
+data class Group(val name: String, val apps: List<String>, val layout: String? = null)
 
-/** 存檔格式：一行一組「名稱<Tab>App,App」。不碰 Android，方便自動測試。 */
+/** 存檔格式：一行一組「名稱<Tab>App,App」或「名稱<Tab>App,App<Tab>佈局ID」。不碰 Android，方便自動測試。 */
 object GroupText {
     fun clean(name: String) = name.replace(Regex("[\\t\\r\\n]+"), " ").trim().take(20)
 
-    fun write(all: List<Group>) = all.joinToString("\n") { clean(it.name) + "\t" + it.apps.joinToString(",") }
+    fun write(all: List<Group>) = all.joinToString("\n") { g ->
+        val base = clean(g.name) + "\t" + g.apps.joinToString(",")
+        if (g.layout.isNullOrBlank()) base else "$base\t${g.layout}"
+    }
 
     fun read(s: String): List<Group> = s.lines().mapNotNull { l ->
-        val i = l.indexOf('\t')
-        if (i <= 0) return@mapNotNull null
-        val apps = l.substring(i + 1).split(",").filter { it.isNotBlank() }
-        if (apps.isEmpty()) null else Group(l.substring(0, i), apps)
+        val parts = l.split('\t')
+        if (parts.size < 2 || parts[0].isEmpty()) return@mapNotNull null
+        val apps = parts[1].split(",").filter { it.isNotBlank() }
+        if (apps.none { !AppRef.isEmpty(it) }) return@mapNotNull null
+        val layout = parts.getOrNull(2)?.trim()?.takeIf { id -> id.isNotEmpty() && LayoutMode.entries.any { it.id == id } }
+        Group(parts[0], apps, layout)
     }
 
     /** 同名就取代原本那組，位置不變 */
@@ -77,8 +82,9 @@ object Groups {
         val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
         val c = Canvas(b); c.drawColor(0xFF14532D.toInt())
         val s = 112; val gap = 16; val o = (n - s * 2 - gap) / 2
-        g.apps.take(4).forEachIndexed { i, p ->
-            val d = runCatching { Hub.app.packageManager.getApplicationIcon(p.removePrefix("!")) }.getOrNull() ?: return@forEachIndexed
+        g.apps.filter { !AppRef.isEmpty(it) }.take(4).forEachIndexed { i, p ->
+            val pkg = AppRef.parse(p).pkg
+            val d = runCatching { Hub.app.packageManager.getApplicationIcon(pkg) }.getOrNull() ?: return@forEachIndexed
             val x = o + (i % 2) * (s + gap); val y = o + (i / 2) * (s + gap)
             d.setBounds(x, y, x + s, y + s); d.draw(c)
         }

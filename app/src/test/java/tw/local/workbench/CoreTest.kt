@@ -32,8 +32,16 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
  configuration={1.0 winConfig={ mWindowingMode=fullscreen mActivityType=home}}
   taskId=30: com.zui.launcher/.Launcher bounds=[0,0][2560,1600] userId=0 visible=false
 """)
-        assertEquals(TaskInfo(41, "com.android.chrome", 7, true, "standard"), l[0])
-        assertEquals(TaskInfo(30, "com.zui.launcher", 0, false, "home"), l[1])
+        assertEquals(TaskInfo(41, "com.android.chrome", 7, true, "standard", 0), l[0])
+        assertEquals(TaskInfo(30, "com.zui.launcher", 0, false, "home", 0), l[1])
+        val clone = TaskParser.parse("""
+RootTask id=55 bounds=[0,0][2560,1600] displayId=9 userId=999
+ configuration={1.0 winConfig={ mActivityType=standard}}
+  taskId=55: com.facebook.katana/.LoginActivity bounds=[0,0][1,1] userId=999 visible=true
+  taskId=56: com.nianticlabs.monsterhunter/.MainActivity bounds=[0,0][1,1] visible=true
+""")
+        assertEquals(TaskInfo(55, "com.facebook.katana", 9, true, "standard", 999), clone[0])
+        assertEquals(TaskInfo(56, "com.nianticlabs.monsterhunter", 9, true, "standard", 999), clone[1])
     }
 
     @Test fun setupWalksThrough() {
@@ -59,9 +67,59 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
     }
 
     @Test fun tasksRoundTrip() {
-        val l = listOf(TaskInfo(41, "com.android.chrome", 7, true, "standard"), TaskInfo(30, "a.b", 0, false, "home"))
+        val l = listOf(
+            TaskInfo(41, "com.android.chrome", 7, true, "standard", 0),
+            TaskInfo(42, "com.facebook.katana", 8, true, "standard", 999),
+            TaskInfo(30, "a.b", 0, false, "home", 0)
+        )
         assertEquals(l, TaskParser.read(TaskParser.write(l)))
+        // 向下相容舊版 5 欄格式（預設 user=0）
+        assertEquals(listOf(TaskInfo(30, "a.b", 0, false, "home", 0)), TaskParser.read("30,a.b,0,0,home"))
         assertEquals(emptyList<TaskInfo>(), TaskParser.read(""))
+    }
+
+    @Test fun appRefAndUserParser() {
+        assertEquals(AppKey("com.fb", 0, false), AppRef.parse("com.fb"))
+        assertEquals(AppKey("com.fb", 0, true), AppRef.parse("!com.fb"))
+        assertEquals(AppKey("com.fb", 999, false), AppRef.parse("com.fb@999"))
+        assertEquals(AppKey("com.fb", 999, true), AppRef.parse("!com.fb@999"))
+        assertEquals("com.fb", AppRef.format("com.fb", 0, false))
+        assertEquals("!com.fb@999", AppRef.format("com.fb", 999, true))
+        assertEquals("分身", AppRef.userTag(999))
+        assertEquals("分身", AppRef.userTag(10, "MultiApp"))
+        assertEquals("U11", AppRef.userTag(11, ""))
+        assertNull(AppRef.userTag(0, "Owner"))
+
+        val users = UserParser.parseUsers("""
+Users:
+	UserInfo{0:Owner:4c13} running
+	UserInfo{999:MultiApp:20001030} running
+	UserInfo{10:Work profile:1030}
+""")
+        assertEquals(listOf(UserAccount(0, "Owner"), UserAccount(999, "MultiApp"), UserAccount(10, "Work profile")), users)
+
+        val acts = UserParser.parseActivities("""
+priority=0 preferredOrder=0 match=0x108000
+  android/com.android.internal.app.ResolverActivity
+  com.zui.resolver/.ChooserActivity
+  com.facebook.katana/.LoginActivity
+  com.facebook.katana/.OtherLauncher
+  com.linecorp.linelite/com.line.MainActivity
+""")
+        assertEquals(listOf("com.facebook.katana" to "com.facebook.katana/.LoginActivity", "com.linecorp.linelite" to "com.linecorp.linelite/com.line.MainActivity"), acts)
+
+        val entries = listOf(UserAppEntry(999, "MultiApp", "com.facebook.katana", "com.facebook.katana/.LoginActivity", "Facebook"))
+        assertEquals(entries, UserParser.readUserApps(UserParser.writeUserApps(entries)))
+
+        val multiTags = AppRef.buildUserTags(listOf(
+            UserAccount(0, "Owner"),
+            UserAccount(996, "MultiApp"),
+            UserAccount(997, "MultiApp"),
+            UserAccount(998, "MultiApp"),
+            UserAccount(999, "MultiApp")
+        ))
+        assertEquals(mapOf(996 to "分身1", 997 to "分身2", 998 to "分身3", 999 to "分身4"), multiTags)
+        assertEquals(mapOf(999 to "分身"), AppRef.buildUserTags(listOf(UserAccount(0, "Owner"), UserAccount(999, "MultiApp"))))
     }
 
     @Test fun searchRanksByName() {
@@ -89,14 +147,26 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
     }
 
     @Test fun groupsRoundTrip() {
-        val a = listOf(Group("報價組", listOf("jp.naver.line.android", "!com.google.android.apps.maps")), Group("追劇", listOf("a.b")))
+        val a = listOf(
+            Group("報價組", listOf("jp.naver.line.android", "!com.google.android.apps.maps"), "grid"),
+            Group("追劇", listOf("a.b"), "columns"),
+            Group("舊組", listOf("c.d"))
+        )
         assertEquals(a, GroupText.read(GroupText.write(a)))
         assertEquals(emptyList<Group>(), GroupText.read(""))
         assertEquals("a b", GroupText.clean(" a\t\nb "))
-        val b = GroupText.put(a, Group("報價組", listOf("x.y")))
-        assertEquals(listOf("報價組", "追劇"), b.map { it.name })
+        // 舊版格式沒有第三欄佈局，讀取應保持相容（layout=null）；無效佈局字串亦忽略
+        assertEquals(listOf(Group("舊", listOf("x.y"), null)), GroupText.read("舊\tx.y"))
+        assertEquals(listOf(Group("壞", listOf("x.y"), null)), GroupText.read("壞\tx.y\tunknown"))
+        val b = GroupText.put(a, Group("報價組", listOf("x.y"), "side"))
+        assertEquals(listOf("報價組", "追劇", "舊組"), b.map { it.name })
         assertEquals(listOf("x.y"), b[0].apps)
-        assertEquals(3, GroupText.put(a, Group("新", listOf("c.d"))).size)
+        assertEquals("side", b[0].layout)
+        assertEquals(4, GroupText.put(a, Group("新", listOf("e.f"), "top")).size)
+        // 保留空格佔位符，避免關閉某一格後重開群組時位置遞補
+        val sparse = listOf(Group("固定格", listOf("com.a", AppRef.EMPTY, "com.a@901", "com.a@902"), "grid"))
+        assertEquals(sparse, GroupText.read(GroupText.write(sparse)))
+        assertEquals(emptyList<Group>(), GroupText.read("全空\t_,_\tgrid"))
     }
 
     @Test fun planResizes() {
@@ -152,5 +222,146 @@ RootTask id=1 bounds=[0,0][2560,1600] displayId=0 userId=0
         assertEquals("a.b/.C:$me", Deep.add("a.b/.C", me))
         assertEquals("a.b/.C:$me", Deep.add("a.b/.C:$me", me))
         assertEquals("tw.local.workbench/.CornerService", Deep.add("tw.local.workbench/.CornerService", me))
+    }
+
+    @Test fun layoutModeRoundTrip() {
+        for (m in LayoutMode.entries) {
+            assertEquals(m, LayoutMode.fromId(m.id))
+        }
+        assertEquals(LayoutMode.SIDE, LayoutMode.fromId(null, true))
+        assertEquals(LayoutMode.TOP, LayoutMode.fromId(null, false))
+        assertEquals(LayoutMode.SIDE, LayoutMode.fromId("unknown", true))
+        assertFalse(LayoutMode.SIDE.equal)
+        assertFalse(LayoutMode.TOP.equal)
+        assertTrue(LayoutMode.GRID.equal)
+        assertTrue(LayoutMode.COLUMNS.equal)
+        assertEquals(4, LayoutMode.GRID.maxPanes)
+        assertEquals(4, LayoutMode.COLUMNS.maxPanes)
+        assertEquals(5, LayoutMode.SIDE.maxPanes)
+    }
+
+    @Test fun gridAndColumnsFitEqually() {
+        val gap = 16; val bar = 48
+        for (area in listOf(Box(0, 60, 2560, 1480), Box(0, 60, 1600, 2440), Box(0, 80, 1080, 2300))) {
+            for (mode in listOf(LayoutMode.GRID, LayoutMode.COLUMNS)) {
+                val p = Plan(area, true, gap, bar, Plan.DEFAULT, 3, 0f, mode)
+                assertEquals(1f, p.scale, 0f)
+                assertEquals(0, p.maxScroll)
+                assertEquals(0f, p.scroll, 0f)
+                val all = listOf(p.main) + p.slots
+                assertEquals(4, all.size)
+                val w0 = all[0].w; val h0 = all[0].h
+                all.forEachIndexed { i, b ->
+                    assertEquals("$mode[$i] w", w0, b.w)
+                    assertEquals("$mode[$i] h", h0, b.h)
+                    assertTrue("$mode[$i] $b 超出 $area", b.l >= area.l && b.t - bar >= area.t && b.r <= area.r && b.b <= area.b)
+                    assertEquals(b, p.paneBox(i))
+                    assertEquals(i, p.hit(b.l + 5f, b.t + 5f))
+                }
+                for (i in all.indices) for (j in i + 1 until all.size) {
+                    val bi = all[i].let { Box(it.l, it.t - bar, it.r, it.b) }
+                    val bj = all[j].let { Box(it.l, it.t - bar, it.r, it.b) }
+                    assertFalse("$mode $bi 與 $bj 重疊", overlap(bi, bj))
+                }
+                if (mode == LayoutMode.GRID) {
+                    // 田字型：上排同高、下排同高、左列同寬、右列同寬
+                    assertEquals(all[0].t, all[1].t)
+                    assertEquals(all[2].t, all[3].t)
+                    assertEquals(all[0].l, all[2].l)
+                    assertEquals(all[1].l, all[3].l)
+                    assertTrue(all[2].t > all[0].b)
+                } else {
+                    // 皿字型：四直排同頂同底，由左至右排列
+                    assertEquals(all[0].t, all[1].t)
+                    assertEquals(all[1].t, all[2].t)
+                    assertEquals(all[2].t, all[3].t)
+                    assertTrue(all[0].r < all[1].l && all[1].r < all[2].l && all[2].r < all[3].l)
+                }
+            }
+        }
+        // bar=0 無標題欄模式：所有模式皆外緣 0px 無邊框、只保留中央細縫、無重疊
+        for (area in listOf(Box(0, 0, 2560, 1480), Box(0, 0, 1600, 2440))) {
+            for (mode in LayoutMode.entries) {
+                val p = Plan(area, mode != LayoutMode.TOP, 4, 0, Plan.DEFAULT, 3, 0f, mode)
+                val all = listOf(p.main) + p.slots
+                all.forEach { b ->
+                    assertTrue("$mode $b 超出 $area", b.l >= area.l && b.t >= area.t && b.r <= area.r && b.b <= area.b)
+                }
+                for (i in all.indices) for (j in i + 1 until all.size) {
+                    assertFalse("$mode ${all[i]} 與 ${all[j]} 重疊", overlap(all[i], all[j]))
+                }
+                if (mode.equal) {
+                    assertEquals("$mode left edge", area.l, all.minOf { it.l })
+                    assertEquals("$mode top edge", area.t, all.minOf { it.t })
+                    assertEquals("$mode right edge", area.r, all.maxOf { it.r })
+                    assertEquals("$mode bottom edge", area.b, all.maxOf { it.b })
+                }
+            }
+        }
+    }
+
+    @Test fun touchStreamRemapsAndSanitizesMultiTouch() {
+        val s = TouchStream()
+        // 模擬 Android FLAG_SPLIT_TOUCH 把第二指（rawId=1）分派到另一個視窗
+        val d1 = s.feed(0, 0, 100L, intArrayOf(1))
+        assertEquals(1, d1.size)
+        assertEquals(0, d1[0].action) // ACTION_DOWN
+        assertEquals(100L, d1[0].downTime)
+        assertArrayEquals(intArrayOf(0), d1[0].ids) // local ID 從 0 開始
+
+        // 同一視窗內再放下第二指（rawId=5）
+        val d2 = s.feed(5, 1, 120L, intArrayOf(1, 5))
+        assertEquals(1, d2.size)
+        assertEquals(5 or (1 shl 8), d2[0].action) // ACTION_POINTER_DOWN index 1
+        assertEquals(100L, d2[0].downTime)
+        assertArrayEquals(intArrayOf(0, 1), d2[0].ids)
+
+        // 雙指移動
+        val mv = s.feed(2, 0, 140L, intArrayOf(1, 5))
+        assertEquals(1, mv.size)
+        assertEquals(2, mv[0].action) // ACTION_MOVE
+        assertArrayEquals(intArrayOf(0, 1), mv[0].ids)
+
+        // 第一指（rawId=1, index=0）先抬起 -> local ACTION_POINTER_UP index 0
+        val u1 = s.feed(6, 0, 160L, intArrayOf(1, 5))
+        assertEquals(1, u1.size)
+        assertEquals(6 or (0 shl 8), u1[0].action)
+        assertArrayEquals(intArrayOf(0, 1), u1[0].ids)
+        assertEquals(1, s.activeCount())
+
+        // 最後一指（rawId=5）抬起 -> ACTION_UP
+        val u2 = s.feed(1, 0, 180L, intArrayOf(5))
+        assertEquals(1, u2.size)
+        assertEquals(1, u2[0].action)
+        assertArrayEquals(intArrayOf(1), u2[0].ids)
+        assertEquals(0, s.activeCount())
+
+        // 異常恢復：殘留手指時收到新的 ACTION_DOWN，應先補送 ACTION_CANCEL
+        s.feed(0, 0, 200L, intArrayOf(2))
+        val recover = s.feed(0, 0, 250L, intArrayOf(3))
+        assertEquals(2, recover.size)
+        assertEquals(3, recover[0].action) // ACTION_CANCEL
+        assertTrue(recover[0].useLastCoords)
+        assertEquals(0, recover[1].action) // ACTION_DOWN
+        assertArrayEquals(intArrayOf(0), recover[1].ids)
+        assertEquals(250L, recover[1].downTime)
+    }
+
+    @Test fun touchStreamHandlesPointerDownFirstAndSinglePointerUp() {
+        val s = TouchStream()
+        // 沒收到 DOWN 直接收到 POINTER_DOWN -> 正規化成 DOWN
+        val d = s.feed(5, 0, 50L, intArrayOf(7))
+        assertEquals(1, d.size)
+        assertEquals(0, d[0].action)
+        assertArrayEquals(intArrayOf(0), d[0].ids)
+
+        // 只剩一指卻收到 POINTER_UP -> 正規化成 UP
+        val u = s.feed(6, 0, 70L, intArrayOf(7))
+        assertEquals(1, u.size)
+        assertEquals(1, u[0].action)
+        assertEquals(0, s.activeCount())
+
+        // 空狀態 MOVE 不產生事件
+        assertTrue(s.feed(2, 0, 90L, intArrayOf(7)).isEmpty())
     }
 }

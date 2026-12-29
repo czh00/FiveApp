@@ -56,14 +56,14 @@ jobs:
       - name: 整理檔名與版本
         run: |
           echo "VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/release/app-release.apk TabletWorkbench.apk
+          cp app/build/outputs/apk/release/app-release.apk FiveApp.apk
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VER }}-b${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: 平板工作台 v${{ env.VER }}（build ${{ github.run_number }}）
+          name: FiveApp v${{ env.VER }}（build ${{ github.run_number }}）
           body: |
             簽章：${{ env.SIGNED }}
-          files: TabletWorkbench.apk
+          files: FiveApp.apk
           make_latest: true

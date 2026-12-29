@@ -26,13 +26,31 @@ object Hub {
     val load = Executors.newSingleThreadExecutor()
     /** 給系統回報結果用，不佔主執行緒 */
     val back by lazy { Handler(android.os.HandlerThread("back").apply { start() }.looper) }
+    const val REMOTE_VER = 15
     @Volatile var remote: IRemote? = null
+    @Volatile var remoteVer: Int = -1
     private var binding = false
+    private var rebinding = false
     val listeners = mutableSetOf<() -> Unit>()
 
     /** 工作台目前在畫面上 */
     var showing = false
         set(v) { field = v; changed() }
+
+    /** 其他使用者（分身）的可讀標籤與啟動元件快取，例如 {996=分身1, 997=分身2, ...} */
+    @Volatile var userTags: Map<Int, String> = emptyMap()
+    @Volatile var userComponents: Map<String, String> = emptyMap()
+    @Volatile var lastCloneDiag: String = ""
+    @Volatile var lastGroupDiag: String = ""
+
+    fun userTagOf(user: Int, userName: String? = null): String? =
+        if (user == 0) null else userTags[user] ?: AppRef.userTag(user, userName)
+
+    /** 記錄最近一次群組啟動過程（保留最近 20 行） */
+    fun logGroup(line: String) {
+        val lines = (lastGroupDiag.lines().filter { it.isNotBlank() } + line).takeLast(20)
+        lastGroupDiag = lines.joinToString("\n")
+    }
 
     private val prefs get() = app.getSharedPreferences("workbench", Context.MODE_PRIVATE)
     var enabled: Boolean
@@ -41,6 +59,14 @@ object Hub {
     var side: Boolean
         get() = prefs.getBoolean("side", true)
         set(v) = prefs.edit().putBoolean("side", v).apply()
+    /** 目前的佈局模式（相容舊版 side 設定） */
+    var layout: LayoutMode
+        get() = LayoutMode.fromId(prefs.getString("layout", null), side)
+        set(v) {
+            val e = prefs.edit().putString("layout", v.id)
+            if (v == LayoutMode.SIDE || v == LayoutMode.TOP) e.putBoolean("side", v == LayoutMode.SIDE)
+            e.apply()
+        }
     /** 小窗是主視窗的幾倍（拖分隔線調整） */
     var ratio: Float
         get() = prefs.getFloat("ratio", Plan.DEFAULT)
@@ -92,7 +118,7 @@ object Hub {
         if (!deep || CornerService.now != null || deepFor === r) return
         deepFor = r
         io.execute {
-            val key = "enabled_accessibility_services"; val me = "tw.local.workbench/tw.local.workbench.CornerService"
+            val key = "enabled_accessibility_services"; val me = "${app.packageName}/${CornerService::class.java.name}"
             val old = runCatching { r.exec("settings get secure $key").trim() }.getOrNull() ?: return@execute
             if (old.startsWith("Error")) return@execute
             val list = Deep.add(old, me)
@@ -103,6 +129,7 @@ object Hub {
 
     fun init(c: Context) {
         app = c
+        Stall.installCrashHandler()
         Shizuku.addBinderReceivedListenerSticky { ui.post { bind(); changed() } }
         Shizuku.addBinderDeadListener { ui.post { remote = null; binding = false; changed() } }
         Shizuku.addRequestPermissionResultListener { _, _ -> ui.post { bind(); changed() } }
@@ -159,24 +186,45 @@ object Hub {
         override fun copied(mime: String) { ui.post { onCopied?.invoke(mime) } }
     }
 
+    private fun serviceArgs() = Shizuku.UserServiceArgs(ComponentName(app, RemoteService::class.java))
+        .daemon(false).processNameSuffix("remote").debuggable(false).version(REMOTE_VER)
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
             binding = false
-            remote = if (b != null && b.pingBinder()) IRemote.Stub.asInterface(b) else null
-            runCatching { remote?.callback(cb) }
-            ui.post { changed() }
+            val iface = if (b != null && b.pingBinder()) IRemote.Stub.asInterface(b) else null
+            if (iface != null) {
+                io.execute {
+                    val rv = runCatching { iface.serviceVersion() }.getOrDefault(-1)
+                    remoteVer = rv
+                    Log.i("Workbench", "remote version=$rv expected=$REMOTE_VER")
+                    if (rv != REMOTE_VER && !rebinding) {
+                        rebinding = true
+                        remote = null
+                        Log.w("Workbench", "stale RemoteService ($rv != $REMOTE_VER), force rebinding")
+                        runCatching { Shizuku.unbindUserService(serviceArgs(), this, true) }
+                        ui.postDelayed({ binding = false; rebinding = false; bind() }, 400)
+                        return@execute
+                    }
+                    remote = iface
+                    runCatching { iface.callback(cb) }
+                    ui.post { changed() }
+                }
+            } else {
+                remote = null
+                remoteVer = -1
+                ui.post { changed() }
+            }
         }
         override fun onServiceDisconnected(n: ComponentName?) {
-            remote = null; binding = false
+            remote = null; remoteVer = -1; binding = false
             ui.post { changed() }
         }
     }
 
     fun bind() {
         if (remote != null || binding || !granted()) return
-        val ver = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode.toInt()
-        val args = Shizuku.UserServiceArgs(ComponentName(app, RemoteService::class.java))
-            .daemon(false).processNameSuffix("remote").debuggable(false).version(ver)
+        val args = serviceArgs()
         binding = true
         runCatching { Shizuku.bindUserService(args, conn) }
             .onFailure { binding = false; Log.w("Workbench", "bind: $it") }

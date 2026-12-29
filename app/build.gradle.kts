@@ -8,11 +8,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "tw.local.workbench"
+        applicationId = "tw.local.fiveapp"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.1"
+        versionCode = 15
+        versionName = "0.4.9"
     }
 
     signingConfigs {

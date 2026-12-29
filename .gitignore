@@ -4,3 +4,5 @@ signing.properties
 local.properties
 .gradle/
 build/
+.vscode/
+*.apk

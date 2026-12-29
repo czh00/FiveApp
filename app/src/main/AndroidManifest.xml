@@ -37,8 +37,8 @@
             android:name=".WorkbenchActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="tw.local.workbench.desk"
-            android:label="工作台"
+            android:taskAffinity="tw.local.fiveapp.desk"
+            android:label="FiveApp"
             android:resizeableActivity="false"
             android:windowSoftInputMode="adjustNothing"
             android:enableOnBackInvokedCallback="true"
@@ -48,7 +48,7 @@
         <service
             android:name=".CornerService"
             android:exported="true"
-            android:label="平板工作台的手勢"
+            android:label="FiveApp 的手勢"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

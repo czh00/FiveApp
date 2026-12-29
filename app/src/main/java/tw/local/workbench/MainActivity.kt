@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         val step = Setup.now(s, passed)
         android.util.Log.i("Workbench", "setup $step $s")
         val total = Setup.shown.size
-        root.addView(text("平板工作台", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
+        root.addView(text("FiveApp", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
         root.addView(text(if (step == Step.DONE) "設定完成" else "第一次設定・第 ${Setup.number(step)} 步，共 $total 步", 15f, 0xFFB6C2CA.toInt()))
         val dots = LinearLayout(this).apply { setPadding(0, Hub.dp(12), 0, Hub.dp(4)) }
         val done = if (step == Step.DONE) total else Setup.number(step) - 1
@@ -135,14 +135,14 @@ class MainActivity : Activity() {
         when (step) {
             Step.INSTALL -> {
                 title("安裝 Shizuku Next")
-                say("平板工作台要靠它才能把別的 App 放進視窗。免費、免 Root。")
+                say("FiveApp要靠它才能把別的 App 放進視窗。免費、免 Root。")
                 list("按下面的按鈕，打開下載頁", "選檔名結尾是 .apk、名字裡沒有 debug 的那個", "下載完點它安裝，再回到這裡")
                 act("去下載 Shizuku Next") { go(Intent(Intent.ACTION_VIEW, Uri.parse(Hub.SHIZUKU_NEXT)), "打不開瀏覽器") }
             }
             Step.REBOOT -> {
                 title("先把平板重新開機")
                 say("你剛從舊版 Shizuku 換成 Shizuku Next。舊版的背景服務還在跑，不重開機的話，授權會一直失敗。")
-                list("按住電源鍵，選「重新啟動」", "開機後再打開平板工作台，會從這裡接著做")
+                list("按住電源鍵，選「重新啟動」", "開機後再打開FiveApp，會從這裡接著做")
             }
             Step.DEVELOPER -> {
                 title("打開「開發人員選項」")
@@ -168,7 +168,7 @@ class MainActivity : Activity() {
                 act("打開「開發人員選項」", false) { go(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
             }
             Step.GRANT -> {
-                title("授權給平板工作台")
+                title("授權給FiveApp")
                 say("按下面的按鈕，跳出視窗後選「一律允許」。")
                 if (asked) warn("還沒授權成功。如果視窗一閃就不見，把平板重新開機，啟動 Shizuku 後再試一次。")
                 act("授權") { asked = true; runCatching { Shizuku.requestPermission(1) }.onFailure { Hub.toast("Shizuku 沒有回應，請重新啟動它") } }
@@ -176,7 +176,7 @@ class MainActivity : Activity() {
             Step.OVERLAY -> {
                 title("允許顯示在其他 App 上面")
                 say("用來偵測右下角的手勢。")
-                list("按下面的按鈕", "把「平板工作台」的開關打開，再按返回")
+                list("按下面的按鈕", "把「FiveApp」的開關打開，再按返回")
                 act("去開啟") { go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             }
             Step.ENABLE -> {
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
             Step.DONE -> {
                 title("都好了，試試看")
                 list("打開任何一個 App", "從右下角的小圓弧往內滑，它就會變成主視窗", "點旁邊的小窗換位，點「＋」加 App")
-                warn("想要重開機後也能自動恢復：到 Shizuku Next 的設定，打開「開機時啟動」。聯想平板還要在系統設定裡，允許 Shizuku Next 和平板工作台「自啟動」。")
+                warn("想要重開機後也能自動恢復：到 Shizuku Next 的設定，打開「開機時啟動」。聯想平板還要在系統設定裡，允許 Shizuku Next 和FiveApp「自啟動」。")
                 act("完成") { Hub.setupDone = true; guide = false; render() }
                 act("打開 Shizuku Next", false) { go(Hub.shizukuIntent()) }
             }
@@ -202,7 +202,7 @@ class MainActivity : Activity() {
     private fun render() {
         root.removeAllViews()
         if (guide) { wizard(); return }
-        root.addView(text("平板工作台", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
+        root.addView(text("FiveApp", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
         val overlay = Settings.canDrawOverlays(this)
         val ready = overlay && Hub.granted()
 
@@ -238,6 +238,35 @@ class MainActivity : Activity() {
         card("啟用工作台", if (ready) "打開後就能離開這個畫面，在任何 App 裡使用" else if (Hub.enabled && Settings.canDrawOverlays(this)) "已開啟，等 Shizuku 啟動後就能用"
             else "先完成上面兩項", sw, null)
 
+        if (ready && Hub.remote != null) {
+            val cur = Hub.layout
+            val desc = when (cur) {
+                LayoutMode.GRID -> "2X2（均分，支援多重觸控）"
+                LayoutMode.COLUMNS -> "1X4（均分，支援多重觸控）"
+                LayoutMode.TOP -> "上方小窗＋主視窗"
+                LayoutMode.SIDE -> "左側小窗＋主視窗"
+            }
+            card("預設佈局", desc, text("切換", 16f, 0xFFFBBF24.toInt()).apply {
+                typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0)
+            }) {
+                val modes = LayoutMode.entries
+                val labels = modes.map { m ->
+                    when (m) {
+                        LayoutMode.GRID -> "2X2"
+                        LayoutMode.COLUMNS -> "1X4"
+                        else -> m.label
+                    }
+                }.toTypedArray()
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("選擇預設佈局")
+                    .setSingleChoiceItems(labels, modes.indexOf(cur)) { d, which ->
+                        Hub.layout = modes[which]
+                        d.dismiss()
+                        render()
+                    }
+                    .show()
+            }
+        }
         if (ready && Hub.remote != null) card("「設定」「檔案」裡也能滑",
             "這兩個 App 會藏起一般的懸浮窗。打開後改用無障礙服務放右下角的小圓弧，不會讀取畫面", Switch(this).apply {
                 isChecked = Hub.deep; contentDescription = "設定裡也能滑"
@@ -249,19 +278,32 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, on -> Hub.setTogether(on) }
             }, null)
         if (ready) card("影片自己停掉，或跳出「沒有回應」？", "點這裡複製紀錄，貼給開發者就能查原因", null) {
-            val rep = listOf(Stall.report(), runCatching { Hub.remote?.report() }.getOrNull().orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n")
-            if (rep.isBlank()) Hub.toast("目前沒有紀錄。等問題出現後再來按") else {
-                val v = packageManager.getPackageInfo(packageName, 0).versionName
-                getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
-                    android.content.ClipData.newPlainText("log", "平板工作台 $v｜${Build.MODEL}｜Android ${Build.VERSION.RELEASE}｜${Build.DISPLAY}\n$rep"))
-                Hub.toast("已複製")
+            Hub.io.execute {
+                val rep = listOf(
+                    "■ 服務版本\nremoteVer=${Hub.remoteVer} expected=${Hub.REMOTE_VER}",
+                    Hub.lastGroupDiag.takeIf { it.isNotBlank() }?.let { "■ 群組啟動診斷\n$it" }.orEmpty(),
+                    Hub.lastCloneDiag.takeIf { it.isNotBlank() }?.let { "■ 分身診斷\n$it" }.orEmpty(),
+                    runCatching { Hub.remote?.zuiProbe() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { "■ ZUI 探測\n$it" }.orEmpty(),
+                    Stall.report(),
+                    runCatching { Hub.remote?.report() }.getOrNull().orEmpty()
+                ).filter { it.isNotBlank() }.joinToString("\n\n")
+                Hub.ui.post {
+                    if (rep.isBlank()) Hub.toast("目前沒有紀錄。等問題出現後再來按") else {
+                        val v = packageManager.getPackageInfo(packageName, 0).versionName
+                        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
+                            android.content.ClipData.newPlainText("log", "FiveApp $v｜${Build.MODEL}｜Android ${Build.VERSION.RELEASE}｜${Build.DISPLAY}\n$rep"))
+                        Hub.toast("已複製")
+                    }
+                }
             }
         }
 
         root.addView(text("怎麼用", 19f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, Hub.dp(28), 0, Hub.dp(6)) })
         listOf(
             "打開" to "在任何 App 裡，從右下角的小圓弧往內滑",
-            "換位" to "點左邊的小窗",
+            "換位" to "小窗模式點左邊小窗；2X2／1X4 點左上角 ••• →「交換視窗位置…」",
+            "佈局切換" to "點左上角 ••• →「切換佈局…」，可選左側小窗、上方小窗、2X2、1X4",
+            "多重觸控" to "2X2 與 1X4 下，每個視窗都能直接操作，也支援同時用多根手指操作不同視窗與單窗多指手勢",
             "加 App" to "點 ＋",
             "調整大小" to "拖主視窗和小窗中間那條線，點兩下恢復。小窗太大放不下時，順著那一排滑就能看到其他的",
             "省電" to "工作台開著時，螢幕會先降到 60Hz。想要更順就點主視窗上面的 •••，把「省電」關掉",

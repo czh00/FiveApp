@@ -45,10 +45,10 @@ class TriggerService : Service() {
         val open = if (on) PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             else PendingIntent.getActivity(this, 3, Hub.shizukuIntent(), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "on").setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("平板工作台")
+            .setContentTitle("FiveApp")
             .setContentText(if (on) "從右下角往內滑就能打開" else "Shizuku 還沒啟動，點這裡打開")
             .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "打開工作台", PendingIntent.getService(this, 2,
+            .addAction(Notification.Action.Builder(null, "打開 FiveApp", PendingIntent.getService(this, 2,
                 Intent(this, TriggerService::class.java).setAction("open"), PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
     }
@@ -57,7 +57,7 @@ class TriggerService : Service() {
     private val remind = Runnable {
         if (Hub.granted()) return@Runnable
         nm.notify(2, Notification.Builder(this, "need").setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("平板工作台還不能用")
+            .setContentTitle("FiveApp 還不能用")
             .setContentText(if (Hub.running()) "Shizuku 還沒授權，點這裡處理" else "Shizuku 還沒啟動，點這裡打開")
             .setContentIntent(PendingIntent.getActivity(this, 4,
                 if (Hub.running()) Intent(this, MainActivity::class.java) else Hub.shizukuIntent(), PendingIntent.FLAG_IMMUTABLE))
@@ -119,7 +119,7 @@ class TriggerService : Service() {
             val top = Hub.tasks().firstOrNull { it.display == 0 && it.visible && it.type != "undefined" }
             val i = Intent(this, WorkbenchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (top != null && top.type == "standard" && top.pkg != packageName)
-                i.putExtra("task", top.id).putExtra("pkg", top.pkg)
+                i.putExtra("task", top.id).putExtra("pkg", top.pkg).putExtra("user", top.user)
             Hub.ui.post { opening = false; startActivity(i) }
         }
     }
