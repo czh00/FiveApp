@@ -547,6 +547,31 @@ object UpdateParser {
         return ReleaseInfo(tag, normalizeVersion(tag), name, body, pageUrl, apkUrl)
     }
 
+    /**
+     * 解析 `pm install` 輸出；安裝成功回傳 null，失敗則回傳易讀錯誤說明。
+     */
+    fun formatInstallError(output: String): String? {
+        val text = output.trim()
+        if (text.lineSequence().any { it.trim().equals("Success", ignoreCase = true) }) return null
+        return when {
+            text.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") ->
+                "簽章與目前安裝版本不同，無法直接覆蓋安裝（請先移除舊版，或改由相同來源安裝）"
+            text.contains("INSTALL_FAILED_VERSION_DOWNGRADE") ->
+                "新版本號低於目前安裝版本（INSTALL_FAILED_VERSION_DOWNGRADE）"
+            text.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") ->
+                "裝置儲存空間不足，無法安裝更新"
+            text.contains("INSTALL_PARSE_FAILED") ->
+                "APK 檔案損毀或無法解析，請重新下載"
+            text.contains("INSTALL_FAILED_USER_RESTRICTED") ->
+                "系統限制背景／ADB 安裝，請改用瀏覽器下載手動安裝"
+            text.contains("INSTALL_FAILED_ABORTED") ->
+                "安裝已被系統取消（INSTALL_FAILED_ABORTED）"
+            text.isBlank() -> "安裝指令未回傳結果"
+            else -> text.lines().firstOrNull { it.contains("Failure", true) || it.contains("Exception", true) }?.take(160)
+                ?: text.take(160)
+        }
+    }
+
     /** 極簡 JSON 解析器（支援 object、array、string 轉義與 \uXXXX、number、boolean、null） */
     private class MiniJson(private val s: String) {
         private var i = 0

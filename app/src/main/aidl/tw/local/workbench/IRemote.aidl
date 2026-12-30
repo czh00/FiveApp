@@ -1,5 +1,6 @@
 package tw.local.workbench;
 
+import android.os.ParcelFileDescriptor;
 import android.view.MotionEvent;
 import android.view.Surface;
 import tw.local.workbench.ICallback;
@@ -43,5 +44,7 @@ interface IRemote {
     int displayCount() = 25;
     /** 其他使用者（分身／安全資料夾）掃描診斷資訊 */
     String userDiag() = 26;
+    /** 透過 Shizuku（shell/ADB 身分）安裝 APK，回傳 "OK" 或 "ERR:..." */
+    String installApk(in ParcelFileDescriptor apk, long size, String pkg, String launchActivity) = 27;
     void destroy() = 16777114;
 }

@@ -51,8 +51,88 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
 
     @Volatile private var lastCreateLog = ""
     @Volatile private var lastUserDiag = ""
+    @Volatile private var installing = false
     override fun serviceVersion(): Int = Hub.REMOTE_VER
     override fun userDiag(): String = lastUserDiag
+
+    /** 透過 Shizuku（shell/ADB 身分）安裝更新 APK，避免 App 私有快取目錄權限限制。 */
+    override fun installApk(
+        apk: android.os.ParcelFileDescriptor,
+        size: Long,
+        pkg: String,
+        launchActivity: String
+    ): String {
+        val tmp = java.io.File("/data/local/tmp/fiveapp-update.apk")
+        var succeeded = false
+        installing = true
+        try {
+            releaseAll()
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(apk).use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        total += n
+                    }
+                    if (size > 0L && total != size) return "ERR:APK 傳輸不完整（$total/$size bytes）"
+                    if (total < 1024L) return "ERR:APK 檔案過小（$total bytes）"
+                }
+            }
+            val header = ByteArray(4)
+            val hRead = tmp.inputStream().use { it.read(header) }
+            if (hRead < 4 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte() ||
+                header[2] != 0x03.toByte() || header[3] != 0x04.toByte()
+            ) {
+                return "ERR:下載的檔案不是有效的 APK"
+            }
+            runCatching { tmp.setReadable(true, false) }
+
+            val p = ProcessBuilder("pm", "install", "-r", "-t", tmp.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val outBuf = StringBuilder()
+            val reader = Thread {
+                runCatching { p.inputStream.bufferedReader().forEachLine { outBuf.append(it).append('\n') } }
+            }.apply { start() }
+            val finished = p.waitFor(120, TimeUnit.SECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                return "ERR:安裝逾時（超過 120 秒）"
+            }
+            reader.join(2000)
+            val out = outBuf.toString().trim()
+            Log.i("Workbench", "installApk: $out")
+            val err = UpdateParser.formatInstallError(out)
+            if (err != null) return "ERR:$err"
+
+            succeeded = true
+            runCatching {
+                val safePkg = pkg.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+                val safeAct = launchActivity.filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == '$' }
+                if (safePkg.isNotEmpty() && safeAct.isNotEmpty()) {
+                    ProcessBuilder("sh", "-c", "sleep 1; am start -n $safePkg/$safeAct >/dev/null 2>&1").start()
+                }
+            }
+            return "OK"
+        } catch (e: Throwable) {
+            Log.e("Workbench", "installApk failed", e)
+            return "ERR:${e.message ?: e.toString()}"
+        } finally {
+            runCatching { tmp.delete() }
+            val clientLost = deathBinder?.isBinderAlive == false
+            installing = false
+            if (succeeded && clientLost) {
+                Log.i("Workbench", "installApk done after client died, scheduling remote exit")
+                Thread {
+                    runCatching { Thread.sleep(2500) }
+                    exitProcess(0)
+                }.start()
+            }
+        }
+    }
 
     override fun create(surface: Surface, w: Int, h: Int, dpi: Int): Int {
         if (!surface.isValid) {
@@ -592,9 +672,9 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     @Volatile private var cb: ICallback? = null
     @Volatile private var deathBinder: android.os.IBinder? = null
     private val clientDied = android.os.IBinder.DeathRecipient {
-        Log.w("Workbench", "client process died, releasing ${displays.size} displays")
+        Log.w("Workbench", "client process died, releasing ${displays.size} displays installing=$installing")
         releaseAll()
-        exitProcess(0)
+        if (!installing) exitProcess(0)
     }
 
     /** 剪貼簿、媒體這些系統服務，在這種沒有完整啟動的程序裡要先自己初始化一次。 */

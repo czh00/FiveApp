@@ -440,5 +440,13 @@ priority=0 preferredOrder=0 match=0x108000
         assertNull(UpdateParser.parseJson("""{"tag_name":"v0.5.0","draft":true}"""))
         assertNull(UpdateParser.parseJson("{broken"))
         assertNull(UpdateParser.parseJson("""{"name":"no tag"}"""))
+
+        // pm install 輸出解析
+        assertNull(UpdateParser.formatInstallError("Success"))
+        assertNull(UpdateParser.formatInstallError("Performing Streamed Install\nSuccess\n"))
+        assertTrue(UpdateParser.formatInstallError("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]")!!.contains("簽章"))
+        assertTrue(UpdateParser.formatInstallError("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]")!!.contains("空間不足"))
+        assertTrue(UpdateParser.formatInstallError("Failure [INSTALL_FAILED_CUSTOM: boom]")!!.contains("INSTALL_FAILED_CUSTOM"))
+        assertNotNull(UpdateParser.formatInstallError(""))
     }
 }

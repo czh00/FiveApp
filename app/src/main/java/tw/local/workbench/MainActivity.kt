@@ -209,12 +209,12 @@ class MainActivity : Activity() {
         val update = Updater.available()
 
         if (update != null) card(
-            "發現新版本 v${update.version}",
-            "目前 v${Updater.currentVersion()}・點這裡下載更新（${update.name}）",
-            text("更新", 16f, 0xFF86EFAC.toInt()).apply {
+            if (Updater.busy) "正在更新至 v${update.version}" else "發現新版本 v${update.version}",
+            if (Updater.busy) Updater.statusText.ifBlank { "處理中…" } else "目前 v${Updater.currentVersion()}・點這裡下載並透過 ADB 安裝（${update.name}）",
+            text(if (Updater.busy) "處理中" else "更新", 16f, if (Updater.busy) 0xFFFBBF24.toInt() else 0xFF86EFAC.toInt()).apply {
                 typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0)
             }
-        ) { showUpdateDialog(update) }
+        ) { if (!Updater.busy) showUpdateDialog(update) }
 
         if (!ready) card("一步一步帶你設定", "會自動檢查哪裡還沒弄好，照著做就可以", text("開始", 16f, 0xFFFBBF24.toInt()).apply {
             typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0) }) { passed.clear(); guide = true; render() }
@@ -371,15 +371,90 @@ class MainActivity : Activity() {
 
     private fun showUpdateDialog(info: ReleaseInfo) {
         if (isFinishing || isDestroyed) return
-        val notes = info.body.takeIf { it.isNotBlank() } ?: "前往 GitHub Releases 下載最新 APK。"
-        val msg = "目前版本：v${Updater.currentVersion()}\n最新版本：v${info.version}（${info.tag}）\n\n$notes"
-        android.app.AlertDialog.Builder(this)
+        val notes = info.body.takeIf { it.isNotBlank() } ?: "自動下載最新 APK 並透過 Shizuku（ADB）安裝。"
+        val canAdb = Hub.remote != null && !info.apkUrl.isNullOrBlank()
+        val extra = when {
+            info.apkUrl.isNullOrBlank() -> "\n\n（此版本未附帶 APK 檔案，請改至發佈頁查看）"
+            Hub.remote == null -> "\n\n（Shizuku 尚未連線，無法自動安裝；請先啟動 Shizuku，或改用瀏覽器下載）"
+            else -> ""
+        }
+        val msg = "目前版本：v${Updater.currentVersion()}\n最新版本：v${info.version}（${info.tag}）\n\n$notes$extra"
+        val b = android.app.AlertDialog.Builder(this)
             .setTitle("發現新版本 ${info.name}")
             .setMessage(msg)
-            .setPositiveButton("下載 APK") { _, _ -> open(info.apkUrl ?: info.pageUrl) }
-            .setNeutralButton("查看發佈頁") { _, _ -> open(info.pageUrl) }
             .setNegativeButton("稍後", null)
-            .show()
+        if (canAdb) {
+            b.setPositiveButton("下載並安裝") { _, _ -> startAutoUpdate(info) }
+            b.setNeutralButton("瀏覽器下載") { _, _ -> open(info.apkUrl ?: info.pageUrl) }
+        } else {
+            b.setPositiveButton("瀏覽器下載") { _, _ -> open(info.apkUrl ?: info.pageUrl) }
+            b.setNeutralButton("查看發佈頁") { _, _ -> open(info.pageUrl) }
+        }
+        b.show()
+    }
+
+    private fun startAutoUpdate(info: ReleaseInfo) {
+        if (isFinishing || isDestroyed) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Hub.dp(20); setPadding(p, Hub.dp(14), p, Hub.dp(8))
+        }
+        val status = text("正在準備下載…", 15f, Color.WHITE)
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = true
+        }
+        box.addView(status)
+        box.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Hub.dp(14) })
+
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("自動更新至 v${info.version}")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("取消") { d, _ ->
+                Updater.cancelDownload()
+                d.dismiss()
+            }
+            .create()
+        dlg.show()
+
+        Updater.downloadAndInstall(
+            info = info,
+            onProgress = { pct, msg, isInstalling ->
+                if (isFinishing || isDestroyed) return@downloadAndInstall
+                status.text = msg
+                if (pct in 0..100 && !isInstalling) {
+                    bar.isIndeterminate = false
+                    bar.progress = pct
+                } else {
+                    bar.isIndeterminate = true
+                }
+                if (isInstalling) {
+                    dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.isEnabled = false
+                }
+            },
+            onDone = { res ->
+                if (isFinishing || isDestroyed) return@downloadAndInstall
+                res.onSuccess {
+                    status.text = "安裝完成，正在重新開啟…"
+                    bar.isIndeterminate = true
+                    Hub.ui.postDelayed({ runCatching { if (dlg.isShowing) dlg.dismiss() } }, 1500)
+                }.onFailure { err ->
+                    runCatching { if (dlg.isShowing) dlg.dismiss() }
+                    val msg = err.message ?: "更新失敗"
+                    if (msg == "已取消下載") {
+                        Hub.toast(msg)
+                    } else {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("自動更新失敗")
+                            .setMessage(msg)
+                            .setPositiveButton("瀏覽器下載") { _, _ -> open(info.apkUrl ?: info.pageUrl) }
+                            .setNegativeButton("關閉", null)
+                            .show()
+                    }
+                }
+            }
+        )
     }
 
     private fun open(url: String) = runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
