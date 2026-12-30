@@ -55,6 +55,19 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     override fun serviceVersion(): Int = Hub.REMOTE_VER
     override fun userDiag(): String = lastUserDiag
 
+    override fun isUserLocked(userId: Int): Boolean {
+        if (userId == 0) return false
+        return runCatching {
+            val um = shellCtx.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+            val uh = android.os.UserHandle::class.java.getMethod("of", Int::class.javaPrimitiveType)
+                .invoke(null, userId) as android.os.UserHandle
+            val quiet = runCatching { um.isQuietModeEnabled(uh) }.getOrNull()
+            val unlocked = runCatching { um.isUserUnlocked(uh) }.getOrNull()
+            val running = runCatching { um.isUserRunning(uh) }.getOrNull()
+            quiet == true || unlocked == false || running == false
+        }.getOrDefault(false)
+    }
+
     /** 透過 Shizuku（shell/ADB 身分）安裝更新 APK，避免 App 私有快取目錄權限限制。 */
     override fun installApk(
         apk: android.os.ParcelFileDescriptor,

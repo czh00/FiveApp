@@ -305,6 +305,18 @@ object AppRef {
             n.contains("セキュリティフォルダ")
     }
 
+    /** 判斷虛擬視窗內是否跳出 Knox／系統解鎖畫面（虛擬視窗通常無法顯示或完成解鎖）。 */
+    fun isLockScreenPkg(targetPkg: String, landedPkg: String): Boolean {
+        if (landedPkg.isBlank() || landedPkg == targetPkg) return false
+        if (landedPkg == "com.zui.resolver") return false
+        val l = landedPkg.lowercase()
+        return l.contains("knox.securefolder") ||
+            l.contains("knox.container") ||
+            l.contains("biometrics.app.setting") ||
+            l.contains("lockscreen") ||
+            l == "com.android.settings"
+    }
+
     fun userTag(user: Int, userName: String? = null): String? = when {
         user == 0 -> null
         isSecureFolder(user, userName) -> "安全"

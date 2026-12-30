@@ -742,6 +742,11 @@ class WorkbenchActivity : Activity() {
                 }
                 p.display = createdId
                 p.born = SystemClock.uptimeMillis()
+                val isSecure = AppRef.isSecureFolder(p.user) || p.userTag?.startsWith("安全") == true
+                if (isSecure && runCatching { r.isUserLocked(p.user) }.getOrDefault(false)) {
+                    Hub.logGroup("locked[${p.key()}]: secure folder locked")
+                    throw IllegalStateException("安全資料夾尚未解鎖（虛擬視窗無法顯示解鎖畫面），請先在主畫面解鎖後再開啟")
+                }
                 // 從群組啟動且分身尚未有 component 快取時，先同步補掃一次
                 if (p.user != 0 && p.component == null && Hub.userComponents[p.key()] == null) {
                     refreshCloneCache()
@@ -783,6 +788,10 @@ class WorkbenchActivity : Activity() {
                 if (landed != null) {
                     claimedTasks += landed.id
                     Hub.logGroup("landed[${p.key()}]: d=${landed.display} t=${landed.id} pkg=${landed.pkg} user=${landed.user}")
+                    if (isSecure && AppRef.isLockScreenPkg(p.pkg, landed.pkg)) {
+                        Hub.logGroup("lockScreen[${p.key()}]: landed=${landed.pkg}")
+                        Hub.toast("安全資料夾尚未解鎖（虛擬視窗無法顯示解鎖畫面），請先在主畫面解鎖後再開啟")
+                    }
                 } else {
                     Hub.logGroup("landed[${p.key()}]: NONE d=${p.display}")
                 }
@@ -2021,6 +2030,7 @@ class WorkbenchActivity : Activity() {
             textSize = 13f; setTextColor(0xFFFDE68A.toInt()); visibility = View.GONE
             background = GradientDrawable().apply { setColor(0x26FBBF24); cornerRadius = Hub.dp(10).toFloat() }
             setPadding(Hub.dp(12), Hub.dp(8), Hub.dp(12), Hub.dp(8))
+            setOnClickListener { openSecureFolderToUnlock() }
         }
         card.addView(notice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Hub.dp(10) })
         val none = TextView(this).apply {
@@ -2151,6 +2161,26 @@ class WorkbenchActivity : Activity() {
         }
     }
 
+    private fun openSecureFolderToUnlock() {
+        val sfIntent = packageManager.getLaunchIntentForPackage("com.samsung.knox.securefolder")
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.samsung.knox.securefolder")
+        sfIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(sfIntent) }.isSuccess) {
+            closePicker()
+            return
+        }
+        Hub.io.execute {
+            val out = runCatching {
+                Hub.remote?.exec("am start --user 0 --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.samsung.knox.securefolder")
+            }.getOrNull().orEmpty()
+            if (out.contains("Error", true) || out.contains("Exception", true) || out.isBlank()) {
+                Hub.toast("請回到主畫面手動開啟並解鎖安全資料夾")
+            } else {
+                Hub.ui.post { closePicker() }
+            }
+        }
+    }
+
     private fun secureFolderNotice(uDiag: String, found: List<UserAppEntry>): String? {
         if (uDiag.isBlank()) return null
         val line = uDiag.lines().firstOrNull { it.contains("secure=true") && it.contains("count=0") } ?: return null
@@ -2158,11 +2188,11 @@ class WorkbenchActivity : Activity() {
         if (found.any { it.user == uid }) return null
         return when {
             line.contains("SecurityException", true) || line.contains("permission", true) || line.contains("Shell does not have", true) ->
-                "偵測到安全資料夾（user $uid），但系統 Knox 限制 Shizuku 無法讀取其中 App（需 Root 權限，非 Root 裝置會被阻擋）。"
+                "偵測到安全資料夾（user $uid），但系統 Knox 限制 Shizuku 無法讀取其中 App（需 Root 權限；若已在主畫面解鎖仍顯示此訊息，請點主畫面「複製紀錄」確認）。"
             line.contains("quiet=true") || line.contains("unlocked=false") ->
-                "偵測到安全資料夾（user $uid）目前處於鎖定狀態，請先解鎖安全資料夾後再開啟清單。"
+                "偵測到安全資料夾（user $uid）目前處於鎖定狀態，虛擬視窗無法顯示解鎖畫面；點此先到主畫面解鎖（建議設為只解鎖一次）。"
             else ->
-                "偵測到安全資料夾（user $uid），但未讀到可啟動 App（請至主畫面點「複製紀錄」查看診斷）。"
+                "偵測到安全資料夾（user $uid），但未讀到可啟動 App（請先在主畫面解鎖安全資料夾，或至主畫面點「複製紀錄」查看診斷）。"
         }
     }
 

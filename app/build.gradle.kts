@@ -11,8 +11,8 @@ android {
         applicationId = "tw.local.fiveapp"
         minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.4.14"
+        versionCode = 21
+        versionName = "0.4.15"
     }
 
     signingConfigs {

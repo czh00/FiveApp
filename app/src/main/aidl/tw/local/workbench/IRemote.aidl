@@ -46,5 +46,7 @@ interface IRemote {
     String userDiag() = 26;
     /** 透過 Shizuku（shell/ADB 身分）安裝 APK，回傳 "OK" 或 "ERR:..." */
     String installApk(in ParcelFileDescriptor apk, long size, String pkg, String launchActivity) = 27;
+    /** 檢查指定使用者（如三星安全資料夾 user 150）是否處於鎖定／未啟動／靜音模式 */
+    boolean isUserLocked(int userId) = 28;
     void destroy() = 16777114;
 }

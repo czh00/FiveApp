@@ -146,6 +146,12 @@ priority=0 preferredOrder=0 match=0x108000
             UserParser.extractError("Exception occurred while executing 'list':\njava.lang.SecurityException: Shell does not have permission to access user 150\n  at android.os.Parcel")
         )
         assertNull(UserParser.extractError("package:com.example.app\n"))
+        assertTrue(AppRef.isLockScreenPkg("com.nianticlabs.monsterhunter", "com.samsung.knox.securefolder"))
+        assertTrue(AppRef.isLockScreenPkg("com.nianticlabs.monsterhunter", "com.samsung.android.biometrics.app.setting"))
+        assertTrue(AppRef.isLockScreenPkg("com.nianticlabs.monsterhunter", "com.android.settings"))
+        assertFalse(AppRef.isLockScreenPkg("com.nianticlabs.monsterhunter", "com.nianticlabs.monsterhunter"))
+        assertFalse(AppRef.isLockScreenPkg("com.nianticlabs.monsterhunter", "com.zui.resolver"))
+        assertFalse(AppRef.isLockScreenPkg("com.samsung.knox.securefolder", "com.samsung.knox.securefolder"))
     }
 
     @Test fun searchRanksByName() {
