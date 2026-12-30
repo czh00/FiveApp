@@ -233,23 +233,27 @@ priority=0 preferredOrder=0 match=0x108000
         assertEquals(LayoutMode.SIDE, LayoutMode.fromId("unknown", true))
         assertFalse(LayoutMode.SIDE.equal)
         assertFalse(LayoutMode.TOP.equal)
+        assertTrue(LayoutMode.STACK.equal)
         assertTrue(LayoutMode.GRID.equal)
         assertTrue(LayoutMode.COLUMNS.equal)
+        assertEquals(2, LayoutMode.STACK.maxPanes)
         assertEquals(4, LayoutMode.GRID.maxPanes)
         assertEquals(4, LayoutMode.COLUMNS.maxPanes)
         assertEquals(5, LayoutMode.SIDE.maxPanes)
+        assertEquals(listOf(Group("手機雙開", listOf("a.b", "a.b@900"), "stack")),
+            GroupText.read(GroupText.write(listOf(Group("手機雙開", listOf("a.b", "a.b@900"), "stack")))))
     }
 
     @Test fun gridAndColumnsFitEqually() {
         val gap = 16; val bar = 48
         for (area in listOf(Box(0, 60, 2560, 1480), Box(0, 60, 1600, 2440), Box(0, 80, 1080, 2300))) {
-            for (mode in listOf(LayoutMode.GRID, LayoutMode.COLUMNS)) {
-                val p = Plan(area, true, gap, bar, Plan.DEFAULT, 3, 0f, mode)
+            for (mode in listOf(LayoutMode.STACK, LayoutMode.GRID, LayoutMode.COLUMNS)) {
+                val p = Plan(area, true, gap, bar, Plan.DEFAULT, mode.maxPanes - 1, 0f, mode)
                 assertEquals(1f, p.scale, 0f)
                 assertEquals(0, p.maxScroll)
                 assertEquals(0f, p.scroll, 0f)
                 val all = listOf(p.main) + p.slots
-                assertEquals(4, all.size)
+                assertEquals(mode.maxPanes, all.size)
                 val w0 = all[0].w; val h0 = all[0].h
                 all.forEachIndexed { i, b ->
                     assertEquals("$mode[$i] w", w0, b.w)
@@ -263,19 +267,28 @@ priority=0 preferredOrder=0 match=0x108000
                     val bj = all[j].let { Box(it.l, it.t - bar, it.r, it.b) }
                     assertFalse("$mode $bi 與 $bj 重疊", overlap(bi, bj))
                 }
-                if (mode == LayoutMode.GRID) {
-                    // 田字型：上排同高、下排同高、左列同寬、右列同寬
-                    assertEquals(all[0].t, all[1].t)
-                    assertEquals(all[2].t, all[3].t)
-                    assertEquals(all[0].l, all[2].l)
-                    assertEquals(all[1].l, all[3].l)
-                    assertTrue(all[2].t > all[0].b)
-                } else {
-                    // 皿字型：四直排同頂同底，由左至右排列
-                    assertEquals(all[0].t, all[1].t)
-                    assertEquals(all[1].t, all[2].t)
-                    assertEquals(all[2].t, all[3].t)
-                    assertTrue(all[0].r < all[1].l && all[1].r < all[2].l && all[2].r < all[3].l)
+                when (mode) {
+                    LayoutMode.STACK -> {
+                        // 2X1：上下兩格同寬同左、下格在上格下方
+                        assertEquals(all[0].l, all[1].l)
+                        assertEquals(all[0].r, all[1].r)
+                        assertTrue(all[1].t > all[0].b)
+                    }
+                    LayoutMode.GRID -> {
+                        // 田字型：上排同高、下排同高、左列同寬、右列同寬
+                        assertEquals(all[0].t, all[1].t)
+                        assertEquals(all[2].t, all[3].t)
+                        assertEquals(all[0].l, all[2].l)
+                        assertEquals(all[1].l, all[3].l)
+                        assertTrue(all[2].t > all[0].b)
+                    }
+                    else -> {
+                        // 皿字型：四直排同頂同底，由左至右排列
+                        assertEquals(all[0].t, all[1].t)
+                        assertEquals(all[1].t, all[2].t)
+                        assertEquals(all[2].t, all[3].t)
+                        assertTrue(all[0].r < all[1].l && all[1].r < all[2].l && all[2].r < all[3].l)
+                    }
                 }
             }
         }

@@ -9,17 +9,18 @@ data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
 }
 
 /** 工作台佈局模式 */
-enum class LayoutMode(val id: String, val label: String) {
+enum class LayoutMode(val id: String, val label: String, val rows: Int = 0, val cols: Int = 0) {
     SIDE("side", "左側小窗"),
     TOP("top", "上方小窗"),
-    GRID("grid", "2X2"),
-    COLUMNS("columns", "1X4");
+    STACK("stack", "2X1", 2, 1),
+    GRID("grid", "2X2", 2, 2),
+    COLUMNS("columns", "1X4", 1, 4);
 
     /** 均分多窗模式（所有視窗等大、無小窗、可同時多重觸控操作） */
-    val equal get() = this == GRID || this == COLUMNS
+    val equal get() = rows > 0 && cols > 0
 
     /** 這個模式最多能同時顯示幾個視窗 */
-    val maxPanes get() = if (equal) 4 else Plan.MAX_SMALL + 1
+    val maxPanes get() = if (equal) rows * cols else Plan.MAX_SMALL + 1
 
     companion object {
         fun fromId(id: String?, sideFallback: Boolean = true): LayoutMode =
@@ -30,6 +31,7 @@ enum class LayoutMode(val id: String, val label: String) {
 /**
  * 工作台的位置。
  * - SIDE / TOP：小窗跟主視窗同比例，只是縮小，所以換位時 App 不用重新排版。
+ * - STACK（2X1）：上下兩格均分（適合直向手機），每個視窗獨立可操作，支援同時多重觸控。
  * - GRID（2X2）：四格均分，每個視窗獨立可操作，支援同時多重觸控。
  * - COLUMNS（1X4）：四直排均分，每個視窗獨立可操作，支援同時多重觸控。
  * want 是使用者拖出來的大小（僅 SIDE / TOP 使用）；count 是目前有幾個小窗。
@@ -57,28 +59,17 @@ class Plan(
             maxScroll = 0
             this.scroll = 0f
             val outer = if (bar > 0) gap else 0
-            val cells = if (mode == LayoutMode.GRID) {
-                val cols = 2; val rows = 2
-                val cw = ((area.w - gap * (cols - 1) - outer * 2) / cols).coerceAtLeast(1)
-                val ch = ((area.h - bar * rows - gap * (rows - 1) - outer * 2) / rows).coerceAtLeast(1)
-                val ox = area.l + (area.w - (cw * cols + gap * (cols - 1))) / 2
-                val oy = area.t + (area.h - ((bar + ch) * rows + gap * (rows - 1))) / 2
-                (0 until rows * cols).map { idx ->
-                    val col = idx % cols; val row = idx / cols
-                    val l = ox + col * (cw + gap)
-                    val t = oy + row * (bar + ch + gap) + bar
-                    Box(l, t, l + cw, t + ch)
-                }
-            } else {
-                val cols = 4
-                val cw = ((area.w - gap * (cols - 1) - outer * 2) / cols).coerceAtLeast(1)
-                val ch = (area.h - bar - outer * 2).coerceAtLeast(1)
-                val ox = area.l + (area.w - (cw * cols + gap * (cols - 1))) / 2
-                val t = area.t + outer + bar
-                (0 until cols).map { col ->
-                    val l = ox + col * (cw + gap)
-                    Box(l, t, l + cw, t + ch)
-                }
+            val rows = mode.rows
+            val cols = mode.cols
+            val cw = ((area.w - gap * (cols - 1) - outer * 2) / cols).coerceAtLeast(1)
+            val ch = ((area.h - bar * rows - gap * (rows - 1) - outer * 2) / rows).coerceAtLeast(1)
+            val ox = area.l + (area.w - (cw * cols + gap * (cols - 1))) / 2
+            val oy = area.t + (area.h - ((bar + ch) * rows + gap * (rows - 1))) / 2
+            val cells = (0 until rows * cols).map { idx ->
+                val col = idx % cols; val row = idx / cols
+                val l = ox + col * (cw + gap)
+                val t = oy + row * (bar + ch + gap) + bar
+                Box(l, t, l + cw, t + ch)
             }
             main = cells.first()
             slots = cells.drop(1)

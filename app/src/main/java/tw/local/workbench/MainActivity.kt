@@ -241,6 +241,7 @@ class MainActivity : Activity() {
         if (ready && Hub.remote != null) {
             val cur = Hub.layout
             val desc = when (cur) {
+                LayoutMode.STACK -> "2X1（上下均分，適合手機）"
                 LayoutMode.GRID -> "2X2（均分，支援多重觸控）"
                 LayoutMode.COLUMNS -> "1X4（均分，支援多重觸控）"
                 LayoutMode.TOP -> "上方小窗＋主視窗"
@@ -250,13 +251,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD; setPadding(Hub.dp(12), 0, 0, 0)
             }) {
                 val modes = LayoutMode.entries
-                val labels = modes.map { m ->
-                    when (m) {
-                        LayoutMode.GRID -> "2X2"
-                        LayoutMode.COLUMNS -> "1X4"
-                        else -> m.label
-                    }
-                }.toTypedArray()
+                val labels = modes.map { it.label }.toTypedArray()
                 android.app.AlertDialog.Builder(this)
                     .setTitle("選擇預設佈局")
                     .setSingleChoiceItems(labels, modes.indexOf(cur)) { d, which ->
@@ -311,9 +306,9 @@ class MainActivity : Activity() {
         root.addView(text("怎麼用", 19f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, Hub.dp(28), 0, Hub.dp(6)) })
         listOf(
             "打開" to "在任何 App 裡，從右下角的小圓弧往內滑",
-            "換位" to "小窗模式點左邊小窗；2X2／1X4 點左上角 ••• →「交換視窗位置…」",
-            "佈局切換" to "點左上角 ••• →「切換佈局…」，可選左側小窗、上方小窗、2X2、1X4",
-            "多重觸控" to "2X2 與 1X4 下，每個視窗都能直接操作，也支援同時用多根手指操作不同視窗與單窗多指手勢",
+            "換位" to "小窗模式點左邊小窗；2X1／2X2／1X4 點左上角 ••• →「交換／移動視窗位置…」",
+            "佈局切換" to "點左上角 ••• →「切換佈局…」，可選左側小窗、上方小窗、2X1、2X2、1X4",
+            "多重觸控" to "2X1、2X2 與 1X4 下，每個視窗都能直接操作，也支援同時用多根手指操作不同視窗與單窗多指手勢",
             "加 App" to "點 ＋",
             "調整大小" to "拖主視窗和小窗中間那條線，點兩下恢復。小窗太大放不下時，順著那一排滑就能看到其他的",
             "省電" to "工作台開著時，螢幕會先降到 60Hz。想要更順就點主視窗上面的 •••，把「省電」關掉",
