@@ -377,4 +377,42 @@ priority=0 preferredOrder=0 match=0x108000
         // 空狀態 MOVE 不產生事件
         assertTrue(s.feed(2, 0, 90L, intArrayOf(7)).isEmpty())
     }
+
+    @Test fun updateParserParsesAndComparesReleases() {
+        assertEquals("0.4.12", UpdateParser.normalizeVersion("v0.4.12-b5"))
+        assertEquals("1.2.3", UpdateParser.normalizeVersion(" V1.2.3 "))
+        assertTrue(UpdateParser.isNewer("v0.4.12-b1", "0.4.11"))
+        assertTrue(UpdateParser.isNewer("0.5", "0.4.11"))
+        assertTrue(UpdateParser.isNewer("1.0.0", "0.9.9"))
+        assertFalse(UpdateParser.isNewer("v0.4.11-b9", "0.4.11"))
+        assertFalse(UpdateParser.isNewer("0.4.10", "0.4.11"))
+        assertFalse(UpdateParser.isNewer("invalid", "0.4.11"))
+
+        val json = """
+        {
+          "tag_name": "v0.4.12-b4",
+          "name": "FiveApp v0.4.12\uff08build 4\uff09",
+          "draft": false,
+          "prerelease": false,
+          "html_url": "https://github.com/czh00/FiveApp/releases/tag/v0.4.12-b4",
+          "body": "Line 1\nLine \"2\"",
+          "assets": [
+            { "name": "notes.txt", "browser_download_url": "https://example.com/notes.txt" },
+            { "name": "FiveApp.apk", "browser_download_url": "https://github.com/czh00/FiveApp/releases/download/v0.4.12-b4/FiveApp.apk" }
+          ]
+        }
+        """.trimIndent()
+        val info = UpdateParser.parseJson(json)!!
+        assertEquals("v0.4.12-b4", info.tag)
+        assertEquals("0.4.12", info.version)
+        assertEquals("FiveApp v0.4.12（build 4）", info.name)
+        assertEquals("Line 1\nLine \"2\"", info.body)
+        assertEquals("https://github.com/czh00/FiveApp/releases/tag/v0.4.12-b4", info.pageUrl)
+        assertEquals("https://github.com/czh00/FiveApp/releases/download/v0.4.12-b4/FiveApp.apk", info.apkUrl)
+
+        // 草稿或壞掉的 JSON 回傳 null
+        assertNull(UpdateParser.parseJson("""{"tag_name":"v0.5.0","draft":true}"""))
+        assertNull(UpdateParser.parseJson("{broken"))
+        assertNull(UpdateParser.parseJson("""{"name":"no tag"}"""))
+    }
 }

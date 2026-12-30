@@ -458,3 +458,174 @@ object MediaParser {
         return out
     }
 }
+
+/** GitHub Release 發佈資訊 */
+data class ReleaseInfo(
+    val tag: String,
+    val version: String,
+    val name: String,
+    val body: String,
+    val pageUrl: String,
+    val apkUrl: String?
+)
+
+/**
+ * 純 Kotlin 解析 GitHub Releases API JSON 與版本比對，不碰 Android 也不額外依賴 JSON 函式庫，方便單元測試。
+ */
+object UpdateParser {
+    private val versionRe = Regex("""\d+(?:\.\d+)*""")
+
+    /** 例如 "v0.4.12-b5" -> "0.4.12" */
+    fun normalizeVersion(raw: String): String =
+        versionRe.find(raw.trim().removePrefix("v").removePrefix("V"))?.value ?: raw.trim()
+
+    /** 依數字段比較版本：remote > current 才回傳 true */
+    fun isNewer(remote: String, current: String): Boolean {
+        val r = normalizeVersion(remote).split(".").map { it.toIntOrNull() ?: return false }
+        val c = normalizeVersion(current).split(".").map { it.toIntOrNull() ?: return false }
+        if (r.isEmpty() || c.isEmpty()) return false
+        val len = maxOf(r.size, c.size)
+        for (i in 0 until len) {
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv != cv) return rv > cv
+        }
+        return false
+    }
+
+    /** 解析 `GET /repos/<owner>/<repo>/releases/latest` 的回應 JSON */
+    @Suppress("UNCHECKED_CAST")
+    fun parseJson(json: String): ReleaseInfo? {
+        val root = runCatching { MiniJson(json).parseValue() as? Map<String, Any?> }.getOrNull() ?: return null
+        if (root["draft"] == true) return null
+        val tag = (root["tag_name"] as? String)?.trim().orEmpty()
+        if (tag.isEmpty()) return null
+        val name = (root["name"] as? String)?.trim().takeUnless { it.isNullOrEmpty() } ?: tag
+        val body = (root["body"] as? String)?.trim().orEmpty()
+        val pageUrl = (root["html_url"] as? String)?.trim().orEmpty()
+        val assets = (root["assets"] as? List<Any?>).orEmpty().mapNotNull { it as? Map<String, Any?> }
+        val apkAssets = assets.mapNotNull { a ->
+            val an = (a["name"] as? String).orEmpty()
+            val url = (a["browser_download_url"] as? String)?.trim().orEmpty()
+            if (an.endsWith(".apk", true) && url.isNotEmpty()) an to url else null
+        }
+        val apkUrl = (apkAssets.firstOrNull { it.first.equals("FiveApp.apk", true) } ?: apkAssets.firstOrNull())?.second
+        return ReleaseInfo(tag, normalizeVersion(tag), name, body, pageUrl, apkUrl)
+    }
+
+    /** 極簡 JSON 解析器（支援 object、array、string 轉義與 \uXXXX、number、boolean、null） */
+    private class MiniJson(private val s: String) {
+        private var i = 0
+
+        fun parseValue(): Any? {
+            skipWs()
+            if (i >= s.length) throw IllegalArgumentException("unexpected eof")
+            return when (val ch = s[i]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't' -> expect("true", true)
+                'f' -> expect("false", false)
+                'n' -> expect("null", null)
+                else -> if (ch == '-' || ch.isDigit()) parseNumber() else throw IllegalArgumentException("bad char '$ch' at $i")
+            }
+        }
+
+        private fun skipWs() {
+            while (i < s.length && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) i++
+        }
+
+        private fun expect(word: String, value: Any?): Any? {
+            if (!s.startsWith(word, i)) throw IllegalArgumentException("expected $word at $i")
+            i += word.length
+            return value
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            i++ // '{'
+            val map = LinkedHashMap<String, Any?>()
+            skipWs()
+            if (i < s.length && s[i] == '}') { i++; return map }
+            while (i < s.length) {
+                skipWs()
+                val key = parseString()
+                skipWs()
+                if (i >= s.length || s[i] != ':') throw IllegalArgumentException("expected ':' at $i")
+                i++
+                map[key] = parseValue()
+                skipWs()
+                if (i >= s.length) throw IllegalArgumentException("unclosed object")
+                when (s[i]) {
+                    ',' -> i++
+                    '}' -> { i++; return map }
+                    else -> throw IllegalArgumentException("expected ',' or '}' at $i")
+                }
+            }
+            throw IllegalArgumentException("unclosed object")
+        }
+
+        private fun parseArray(): List<Any?> {
+            i++ // '['
+            val list = ArrayList<Any?>()
+            skipWs()
+            if (i < s.length && s[i] == ']') { i++; return list }
+            while (i < s.length) {
+                list += parseValue()
+                skipWs()
+                if (i >= s.length) throw IllegalArgumentException("unclosed array")
+                when (s[i]) {
+                    ',' -> i++
+                    ']' -> { i++; return list }
+                    else -> throw IllegalArgumentException("expected ',' or ']' at $i")
+                }
+            }
+            throw IllegalArgumentException("unclosed array")
+        }
+
+        private fun parseString(): String {
+            if (i >= s.length || s[i] != '"') throw IllegalArgumentException("expected '\"' at $i")
+            i++
+            val sb = StringBuilder()
+            while (i < s.length) {
+                val ch = s[i++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (i >= s.length) throw IllegalArgumentException("dangling escape")
+                        when (val esc = s[i++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (i + 4 > s.length) throw IllegalArgumentException("bad unicode escape")
+                                sb.append(s.substring(i, i + 4).toInt(16).toChar())
+                                i += 4
+                            }
+                            else -> sb.append(esc)
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            throw IllegalArgumentException("unclosed string")
+        }
+
+        private fun parseNumber(): Number {
+            val start = i
+            if (s[i] == '-') i++
+            while (i < s.length && s[i].isDigit()) i++
+            var isFloat = false
+            if (i < s.length && s[i] == '.') { isFloat = true; i++; while (i < s.length && s[i].isDigit()) i++ }
+            if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
+                isFloat = true; i++
+                if (i < s.length && (s[i] == '+' || s[i] == '-')) i++
+                while (i < s.length && s[i].isDigit()) i++
+            }
+            val raw = s.substring(start, i)
+            return if (isFloat) raw.toDouble() else raw.toLongOrNull() ?: raw.toDouble()
+        }
+    }
+}

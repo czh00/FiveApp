@@ -37,6 +37,7 @@ class TriggerService : Service() {
         Hub.onOpen = { open() }
         Hub.listeners += listener
         Hub.bind()
+        Updater.check(force = false)
         update()
     }
 
