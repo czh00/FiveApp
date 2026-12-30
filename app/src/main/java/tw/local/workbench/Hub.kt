@@ -26,7 +26,7 @@ object Hub {
     val load = Executors.newSingleThreadExecutor()
     /** 給系統回報結果用，不佔主執行緒 */
     val back by lazy { Handler(android.os.HandlerThread("back").apply { start() }.looper) }
-    const val REMOTE_VER = 16
+    const val REMOTE_VER = 17
     @Volatile var remote: IRemote? = null
     @Volatile var remoteVer: Int = -1
     private var binding = false

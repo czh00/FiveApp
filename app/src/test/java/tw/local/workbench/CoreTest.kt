@@ -120,6 +120,32 @@ priority=0 preferredOrder=0 match=0x108000
         ))
         assertEquals(mapOf(996 to "分身1", 997 to "分身2", 998 to "分身3", 999 to "分身4"), multiTags)
         assertEquals(mapOf(999 to "分身"), AppRef.buildUserTags(listOf(UserAccount(0, "Owner"), UserAccount(999, "MultiApp"))))
+
+        // 三星安全資料夾與雙重訊息
+        assertTrue(AppRef.isSecureFolder(150, "Secure Folder"))
+        assertTrue(AppRef.isSecureFolder(150, ""))
+        assertTrue(AppRef.isSecureFolder(151, "安全資料夾"))
+        assertTrue(AppRef.isSecureFolder(152, "安全空間"))
+        assertTrue(AppRef.isSecureFolder(153, "보안 폴더"))
+        assertTrue(AppRef.isSecureFolder(154, "Knox Workspace"))
+        assertFalse(AppRef.isSecureFolder(0, "Owner"))
+        assertFalse(AppRef.isSecureFolder(999, "MultiApp"))
+        assertEquals("安全", AppRef.userTag(150, "Secure Folder"))
+        assertEquals("安全", AppRef.userTag(151, "安全資料夾"))
+        assertEquals("分身", AppRef.userTag(95, "Dual Messenger"))
+        assertEquals(
+            mapOf(95 to "分身", 150 to "安全"),
+            AppRef.buildUserTags(listOf(UserAccount(0, "Owner"), UserAccount(95, "Dual Messenger"), UserAccount(150, "Secure Folder")))
+        )
+        assertEquals(
+            mapOf(150 to "安全1", 151 to "安全2"),
+            AppRef.buildUserTags(listOf(UserAccount(0, "Owner"), UserAccount(150, "Secure Folder"), UserAccount(151, "安全空間")))
+        )
+        assertEquals(
+            "java.lang.SecurityException: Shell does not have permission to access user 150",
+            UserParser.extractError("Exception occurred while executing 'list':\njava.lang.SecurityException: Shell does not have permission to access user 150\n  at android.os.Parcel")
+        )
+        assertNull(UserParser.extractError("package:com.example.app\n"))
     }
 
     @Test fun searchRanksByName() {

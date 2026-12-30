@@ -287,34 +287,57 @@ object AppRef {
     fun format(pkg: String, user: Int, pinned: Boolean = false): String =
         (if (pinned) "!" else "") + id(pkg, user)
 
+    /** 判斷是否為三星安全資料夾（Knox，通常 user=150）或其他安全／私密空間 */
+    fun isSecureFolder(user: Int, userName: String? = null): Boolean {
+        if (user == 150) return true
+        if (userName.isNullOrBlank()) return false
+        val n = userName.lowercase()
+        return n.contains("secure folder") ||
+            n.contains("securefolder") ||
+            n.contains("安全資料夾") ||
+            n.contains("安全文件夹") ||
+            n.contains("安全空間") ||
+            n.contains("安全空间") ||
+            n.contains("私密空間") ||
+            n.contains("私密空间") ||
+            n.contains("knox") ||
+            n.contains("보안 폴더") ||
+            n.contains("セキュリティフォルダ")
+    }
+
     fun userTag(user: Int, userName: String? = null): String? = when {
         user == 0 -> null
-        user == 999 -> "分身"
+        isSecureFolder(user, userName) -> "安全"
+        user == 999 || user == 95 -> "分身"
         !userName.isNullOrBlank() && (
             userName.contains("clone", true) ||
             userName.contains("multi", true) ||
             userName.contains("dual", true) ||
             userName.contains("分身") ||
             userName.contains("雙開") ||
-            userName.contains("应用分身")
+            userName.contains("雙重訊息") ||
+            userName.contains("应用分身") ||
+            userName.contains("應用程式複製")
         ) -> "分身"
         !userName.isNullOrBlank() -> userName.take(4)
         else -> "U$user"
     }
 
-    /** 為多個分身使用者產生可區分的標籤（只有 1 個時顯示「分身」，多個時顯示「分身1」「分身2」…）。 */
+    /** 為多個分身／安全空間使用者產生可區分的標籤（同類只有 1 個時顯示「分身」／「安全」，多個時加編號）。 */
     fun buildUserTags(users: List<UserAccount>): Map<Int, String> {
         val others = users.filter { it.id != 0 }.distinctBy { it.id }.sortedBy { it.id }
         if (others.isEmpty()) return emptyMap()
-        if (others.size == 1) {
-            val u = others[0]
-            return mapOf(u.id to (userTag(u.id, u.name) ?: "U${u.id}"))
-        }
+        val bases = others.associate { u -> u.id to (userTag(u.id, u.name) ?: "U${u.id}") }
+        val counts = bases.values.groupingBy { it }.eachCount()
+        val seen = LinkedHashMap<String, Int>()
         val out = LinkedHashMap<Int, String>()
-        var cloneIdx = 1
         for (u in others) {
-            val base = userTag(u.id, u.name) ?: "U${u.id}"
-            out[u.id] = if (base == "分身") "分身${cloneIdx++}" else base
+            val base = bases[u.id]!!
+            out[u.id] = if ((base == "分身" || base == "安全") && (counts[base] ?: 0) > 1) {
+                val n = (seen[base] ?: 0) + 1
+                seen[base] = n
+                "$base$n"
+            } else base
         }
         return out
     }
@@ -330,6 +353,17 @@ object UserParser {
 
     fun parseUsers(text: String): List<UserAccount> =
         userRe.findAll(text).map { UserAccount(it.groupValues[1].toInt(), it.groupValues[2].trim()) }.toList()
+
+    /** 擷取 `pm` / `cmd package` 輸出中的權限或例外訊息（例如 Knox 封鎖 user 150）。 */
+    fun extractError(text: String): String? {
+        val line = text.lines().map { it.trim() }.firstOrNull { l ->
+            l.contains("SecurityException", true) ||
+                l.contains("does not have permission", true) ||
+                l.contains("Exception:", true) ||
+                l.startsWith("Error:", true)
+        } ?: return null
+        return line.take(120)
+    }
 
     fun parseActivities(text: String): List<Pair<String, String>> {
         val seen = LinkedHashMap<String, String>()

@@ -50,7 +50,9 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
     }
 
     @Volatile private var lastCreateLog = ""
+    @Volatile private var lastUserDiag = ""
     override fun serviceVersion(): Int = Hub.REMOTE_VER
+    override fun userDiag(): String = lastUserDiag
 
     override fun create(surface: Surface, w: Int, h: Int, dpi: Int): Int {
         if (!surface.isValid) {
@@ -326,38 +328,129 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
                 it.contains("fiveapp", true) ||
                 it.contains("workbench", true)
         }.take(24).joinToString("\n")
-        "create:$lastCreateLog\naliveDisplays:${displays.keys} activeSurfaces:$activeSurfaces\npower:\n$powerDump\nusers:\n$users\nresolver:\n$resolver\nprops:\n$props\npkgs:\n$pkgs"
+        "create:$lastCreateLog\naliveDisplays:${displays.keys} activeSurfaces:$activeSurfaces\nuserDiag:\n$lastUserDiag\npower:\n$powerDump\nusers:\n$users\nresolver:\n$resolver\nprops:\n$props\npkgs:\n$pkgs"
     }.getOrElse { "probe err: $it" }
 
     /**
-     * 找出所有非 0 使用者（例如 Y700 應用分身 999、工作設定檔 10 等）內的可啟動 App。
-     * 先用 UserManager / pm list users 取得使用者，再用 cmd package query-activities 查詢。
+     * 找出所有非 0 使用者（例如 Y700 應用分身 900~903／999、三星安全資料夾 150、Dual Messenger 95、工作設定檔 10 等）內的可啟動 App。
+     * 依序嘗試：LauncherApps.getActivityList → PackageManager.queryIntentActivitiesAsUser → cmd package query-activities → pm list packages -3。
+     * 每個使用者的存取結果與例外都會寫入 lastUserDiag，避免 Knox 限制時無聲失敗。
      */
     override fun userApps(): String = runCatching {
+        val myUid = android.os.Process.myUid()
         val users = listUsers().filter { it.id != 0 }
-        if (users.isEmpty()) return@runCatching ""
+        val diag = ArrayList<String>()
+        diag += "uid=$myUid users=${users.map { "${it.id}:${it.name}" }}"
+        if (users.isEmpty()) {
+            lastUserDiag = diag.joinToString("\n")
+            return@runCatching ""
+        }
         val out = ArrayList<UserAppEntry>()
+        val um = runCatching { shellCtx.getSystemService(Context.USER_SERVICE) as android.os.UserManager }.getOrNull()
+        val la = runCatching { shellCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps }.getOrNull()
+        val pm = shellCtx.packageManager
+        val mainIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+
         for (u in users) {
             val found = LinkedHashMap<String, String>()
-            val q = exec("cmd package query-activities --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
-            UserParser.parseActivities(q).forEach { (pkg, comp) -> found.putIfAbsent(pkg, comp) }
-            // 部分 ROM 的 query-activities 可能不完整，再補掃該使用者的第三方套件
-            val pkgs = exec("pm list packages -3 --user ${u.id}").lines()
-                .mapNotNull { l -> l.trim().removePrefix("package:").takeIf { it.isNotBlank() && it != l.trim() } }
-            for (pkg in pkgs) {
-                if (pkg in found) continue
-                val comp = exec("cmd package resolve-activity --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $pkg")
-                    .let { UserParser.parseActivities(it).firstOrNull()?.second } ?: continue
-                found.putIfAbsent(pkg, comp)
+            val labels = LinkedHashMap<String, String>()
+            val methods = ArrayList<String>()
+            val errs = ArrayList<String>()
+            val state = ArrayList<String>()
+            val userHandle = runCatching {
+                android.os.UserHandle::class.java.getMethod("of", Int::class.javaPrimitiveType).invoke(null, u.id) as android.os.UserHandle
+            }.getOrNull()
+
+            if (um != null && userHandle != null) {
+                runCatching { state += "run=${um.isUserRunning(userHandle)}" }
+                runCatching { state += "unlocked=${um.isUserUnlocked(userHandle)}" }
+                runCatching { state += "quiet=${um.isQuietModeEnabled(userHandle)}" }
             }
+
+            // 1) LauncherApps.getActivityList
+            if (la != null && userHandle != null) {
+                runCatching {
+                    val list = la.getActivityList(null, userHandle)
+                    var added = 0
+                    list.forEach { info ->
+                        val pkg = info.applicationInfo.packageName
+                        val comp = info.componentName.flattenToString()
+                        if (found.putIfAbsent(pkg, comp) == null) added++
+                        val l = info.label?.toString().orEmpty()
+                        if (l.isNotBlank()) labels.putIfAbsent(pkg, l)
+                    }
+                    methods += "LA:$added"
+                }.onFailure { errs += "LA:${(it.cause ?: it).toString().take(90)}" }
+            }
+
+            // 2) PackageManager.queryIntentActivitiesAsUser
+            runCatching {
+                val m = pm.javaClass.methods.firstOrNull {
+                    it.name == "queryIntentActivitiesAsUser" && it.parameterTypes.size == 3 &&
+                        it.parameterTypes[0] == android.content.Intent::class.java &&
+                        it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                        it.parameterTypes[2] == Int::class.javaPrimitiveType
+                }
+                if (m != null) {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = m.invoke(pm, mainIntent, 0, u.id) as List<android.content.pm.ResolveInfo>
+                    var added = 0
+                    list.forEach { ri ->
+                        val ai = ri.activityInfo ?: return@forEach
+                        val pkg = ai.packageName ?: return@forEach
+                        val cls = ai.name ?: return@forEach
+                        if (pkg == "android" || cls.contains("ResolverActivity") || cls.contains("ChooserActivity")) return@forEach
+                        if (found.putIfAbsent(pkg, "$pkg/$cls") == null) added++
+                        runCatching { ri.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { labels.putIfAbsent(pkg, it) }
+                    }
+                    methods += "PM:$added"
+                }
+            }.onFailure { errs += "PM:${(it.cause ?: it).toString().take(90)}" }
+
+            // 3) cmd package query-activities（相容 Y700 等 ROM）
+            val q = exec("cmd package query-activities --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+            UserParser.extractError(q)?.let { errs += "CMD:$it" }
+            val qActs = UserParser.parseActivities(q)
+            var cmdAdded = 0
+            qActs.forEach { (pkg, comp) -> if (found.putIfAbsent(pkg, comp) == null) cmdAdded++ }
+            methods += "CMD:$cmdAdded"
+
+            // 4) 部分 ROM 的 query-activities 可能不完整，再補掃該使用者的第三方套件；若已被權限封鎖則跳過避免空轉
+            val pmRaw = exec("pm list packages -3 --user ${u.id}")
+            val pmErr = UserParser.extractError(pmRaw)
+            if (pmErr != null) {
+                errs += "PM3:$pmErr"
+            } else {
+                val pkgs = pmRaw.lines()
+                    .mapNotNull { l -> l.trim().removePrefix("package:").takeIf { it.isNotBlank() && it != l.trim() } }
+                var pm3Added = 0
+                for (pkg in pkgs) {
+                    if (pkg in found) continue
+                    val compRaw = exec("cmd package resolve-activity --brief --user ${u.id} -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $pkg")
+                    val resErr = UserParser.extractError(compRaw)
+                    if (resErr != null) {
+                        errs += "RES:$resErr"
+                        break
+                    }
+                    val comp = UserParser.parseActivities(compRaw).firstOrNull()?.second ?: continue
+                    if (found.putIfAbsent(pkg, comp) == null) pm3Added++
+                }
+                methods += "PM3:$pm3Added"
+            }
+
             for ((pkg, comp) in found) {
-                val lbl = appLabelAsUser(pkg, u.id)
+                val lbl = labels[pkg] ?: appLabelAsUser(pkg, u.id)
                 out += UserAppEntry(u.id, u.name, pkg, comp, lbl)
             }
+            val sec = AppRef.isSecureFolder(u.id, u.name)
+            diag += "u=${u.id}(${u.name}) secure=$sec count=${found.size} state=${state} methods=${methods} errs=${errs}"
         }
-        Log.i("Workbench", "userApps users=${users.map { "${it.id}:${it.name}" }} count=${out.size}")
+        lastUserDiag = diag.joinToString("\n")
+        Log.i("Workbench", "userApps\n$lastUserDiag")
         UserParser.writeUserApps(out)
     }.getOrElse {
+        lastUserDiag = "uid=${android.os.Process.myUid()} fatal=${it.cause ?: it}"
         Log.w("Workbench", "userApps: $it")
         ""
     }
@@ -379,8 +472,16 @@ class RemoteService(ctx: Context) : IRemote.Stub() {
                 merged[id] = UserAccount(id, name)
             }
         }
+        runCatching {
+            val la = shellCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            la.profiles.forEach { uh ->
+                val id = runCatching { uh.javaClass.getMethod("getIdentifier").invoke(uh) as Int }.getOrNull() ?: return@forEach
+                if (id != 0) merged.putIfAbsent(id, UserAccount(id, if (id == 150) "Secure Folder" else ""))
+            }
+        }
         UserParser.parseUsers(exec("pm list users")).forEach { u ->
-            merged.putIfAbsent(u.id, u)
+            val old = merged[u.id]
+            if (old == null || (old.name.isBlank() && u.name.isNotBlank())) merged[u.id] = u
         }
         return merged.values.sortedBy { it.id }
     }

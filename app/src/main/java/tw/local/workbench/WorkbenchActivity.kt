@@ -2016,7 +2016,13 @@ class WorkbenchActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
-        card.addView(search, LinearLayout.LayoutParams(-1, Hub.dp(48)).apply { bottomMargin = Hub.dp(16) })
+        card.addView(search, LinearLayout.LayoutParams(-1, Hub.dp(48)).apply { bottomMargin = Hub.dp(12) })
+        val notice = TextView(this).apply {
+            textSize = 13f; setTextColor(0xFFFDE68A.toInt()); visibility = View.GONE
+            background = GradientDrawable().apply { setColor(0x26FBBF24); cornerRadius = Hub.dp(10).toFloat() }
+            setPadding(Hub.dp(12), Hub.dp(8), Hub.dp(12), Hub.dp(8))
+        }
+        card.addView(notice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Hub.dp(10) })
         val none = TextView(this).apply {
             text = "找不到這個 App"; textSize = 16f; setTextColor(0xB3FFFFFF.toInt()); gravity = Gravity.CENTER
         }
@@ -2054,11 +2060,45 @@ class WorkbenchActivity : Activity() {
             val mainByPkg = mainList.associateBy { it.pkg }
             val fallbackIcon = getDrawable(android.R.drawable.sym_def_app_icon)!!
             val rawClones = refreshCloneCache()
-            val userTags = Hub.userTags
-            val cloneList = rawClones.map { e ->
+            val uDiag = runCatching { Hub.remote?.userDiag().orEmpty() }.getOrDefault("")
+
+            // 額外從 App 自身程序的 LauncherApps 讀取可見的設定檔（例如工作設定檔／部分安全空間）並保留原圖示
+            val profileIcons = LinkedHashMap<String, android.graphics.drawable.Drawable>()
+            val selfClones = ArrayList<UserAppEntry>()
+            runCatching {
+                val la = getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+                val myUh = android.os.Process.myUserHandle()
+                la.profiles.forEach { uh ->
+                    if (uh == myUh) return@forEach
+                    val uid = runCatching { uh.javaClass.getMethod("getIdentifier").invoke(uh) as Int }.getOrNull() ?: return@forEach
+                    if (uid == 0) return@forEach
+                    val uname = if (uid == 150) "Secure Folder" else ""
+                    la.getActivityList(null, uh).forEach { info ->
+                        val pkg = info.applicationInfo.packageName
+                        if (pkg == packageName) return@forEach
+                        val comp = info.componentName.flattenToString()
+                        val lbl = info.label?.toString().orEmpty()
+                        selfClones += UserAppEntry(uid, uname, pkg, comp, lbl)
+                        runCatching { info.getBadgedIcon(0) }.getOrNull()?.let { profileIcons.putIfAbsent(AppRef.id(pkg, uid), it) }
+                    }
+                }
+            }
+            val mergedClones = (rawClones + selfClones).distinctBy { AppRef.id(it.pkg, it.user) }
+            val userTags = AppRef.buildUserTags(mergedClones.map { UserAccount(it.user, it.userName) }).also {
+                if (it.isNotEmpty()) Hub.userTags = it
+            }
+            val mergedComps = LinkedHashMap<String, String>(Hub.userComponents)
+            mergedClones.forEach { e -> mergedComps.putIfAbsent(AppRef.id(e.pkg, e.user), e.component) }
+            Hub.userComponents = mergedComps
+
+            val cloneList = mergedClones.map { e ->
                 val base = mainByPkg[e.pkg]
+                val key = AppRef.id(e.pkg, e.user)
                 val name = base?.name ?: e.label.ifBlank { e.pkg.substringAfterLast('.') }
-                val icon = base?.icon ?: runCatching { packageManager.getApplicationIcon(e.pkg) }.getOrNull() ?: fallbackIcon
+                val icon = profileIcons[key]
+                    ?: base?.icon
+                    ?: runCatching { packageManager.getApplicationIcon(e.pkg) }.getOrNull()
+                    ?: fallbackIcon
                 val tag = userTags[e.user] ?: AppRef.userTag(e.user, e.userName)
                 Item(e.pkg, name, icon, e.user, tag, e.component)
             }
@@ -2070,10 +2110,18 @@ class WorkbenchActivity : Activity() {
                     { it.name },
                     { it.user }
                 ))
-            Hub.lastCloneDiag = "users=$userTags used=$used panes=${panes.map { it.key() }} rawClones=${rawClones.size} shown=${list.size}"
+            val secureNotice = secureFolderNotice(uDiag, mergedClones)
+            Hub.lastCloneDiag = "users=$userTags used=$used panes=${panes.map { it.key() }} rawClones=${rawClones.size} selfClones=${selfClones.size} shown=${list.size}" +
+                if (uDiag.isNotBlank()) "\n$uDiag" else ""
             Log.i("Workbench", "picker ${Hub.lastCloneDiag}")
             Hub.ui.post {
                 if (picker !== dim) return@post
+                if (secureNotice != null) {
+                    notice.text = secureNotice
+                    notice.visibility = View.VISIBLE
+                } else {
+                    notice.visibility = View.GONE
+                }
                 fun filter() {
                     val hit = search(list, search.text.toString())
                     grid.adapter = Apps(hit)
@@ -2100,6 +2148,21 @@ class WorkbenchActivity : Activity() {
             if (k != KeyEvent.KEYCODE_ENTER && k != KeyEvent.KEYCODE_NUMPAD_ENTER) return@setOnKeyListener false
             if (e.action == KeyEvent.ACTION_UP && search.text.isNotBlank()) choose(0)
             true
+        }
+    }
+
+    private fun secureFolderNotice(uDiag: String, found: List<UserAppEntry>): String? {
+        if (uDiag.isBlank()) return null
+        val line = uDiag.lines().firstOrNull { it.contains("secure=true") && it.contains("count=0") } ?: return null
+        val uid = Regex("""u=(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        if (found.any { it.user == uid }) return null
+        return when {
+            line.contains("SecurityException", true) || line.contains("permission", true) || line.contains("Shell does not have", true) ->
+                "偵測到安全資料夾（user $uid），但系統 Knox 限制 Shizuku 無法讀取其中 App（需 Root 權限，非 Root 裝置會被阻擋）。"
+            line.contains("quiet=true") || line.contains("unlocked=false") ->
+                "偵測到安全資料夾（user $uid）目前處於鎖定狀態，請先解鎖安全資料夾後再開啟清單。"
+            else ->
+                "偵測到安全資料夾（user $uid），但未讀到可啟動 App（請至主畫面點「複製紀錄」查看診斷）。"
         }
     }
 

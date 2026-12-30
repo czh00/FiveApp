@@ -41,5 +41,7 @@ interface IRemote {
     void releaseAll() = 24;
     /** 目前仍存活的虛擬螢幕數量 */
     int displayCount() = 25;
+    /** 其他使用者（分身／安全資料夾）掃描診斷資訊 */
+    String userDiag() = 26;
     void destroy() = 16777114;
 }
